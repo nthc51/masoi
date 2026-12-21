@@ -37,9 +37,24 @@ static Inv          *g_inv;
 static int           g_ninv, g_capinv;
 static unsigned long g_seq;
 
+/* Hang doi thong bao/log (xem drain). */
+typedef struct {
+    int  is_log;
+    char user[USERNAME_MAX + 1];
+    char action[24];
+    char text[512];
+} Out;
+
+static Out          *g_out;
+static int           g_nout, g_capout, g_draining;
+static unsigned long g_dropped;       /* so muc bi bo vi het bo nho */
+
 static void free_pending(void)
 {
     free(g_inv);
+    free(g_out);
+    g_out = NULL;
+    g_nout = g_capout = 0;
     g_inv = NULL;
     g_ninv = g_capinv = 0;
     memset(g_req, 0, sizeof g_req);
@@ -90,15 +105,52 @@ const char *room_err_code(RoomErr e)
     return E_INTERNAL;
 }
 
-/* ---- hook ---- */
+/* ---- hook: thong bao/log vao hang doi, giao sau khi trang thai nhat quan ---- */
+static void out_push(const Out *o)
+{
+    if (g_nout == g_capout) {
+        int cap = g_capout ? g_capout * 2 : 32;
+        Out *p = realloc(g_out, (size_t)cap * sizeof *p);
+        if (p == NULL) { g_dropped++; return; }
+        g_out = p;
+        g_capout = cap;
+    }
+    g_out[g_nout++] = *o;
+}
+
 static void notify(const char *user, const char *line)
 {
-    if (g_notify) g_notify(user, line);
+    Out o;
+    o.is_log = 0;
+    o.action[0] = '\0';
+    snprintf(o.user, sizeof o.user, "%s", user);
+    snprintf(o.text, sizeof o.text, "%s", line);
+    out_push(&o);
 }
 
 static void rlog(const char *user, const char *action, const char *detail)
 {
-    if (g_log) g_log(user, action, detail);
+    Out o;
+    o.is_log = 1;
+    snprintf(o.user, sizeof o.user, "%s", user ? user : "-");
+    snprintf(o.action, sizeof o.action, "%s", action);
+    snprintf(o.text, sizeof o.text, "%s", detail ? detail : "");
+    out_push(&o);
+}
+
+/* Giao het hang doi. Goi long nhau (hook goi room_*) chi them vao hang doi,
+ * vong ngoai cung giao tiep theo chi so. Khong giu con tro vao hang doi qua hook. */
+static void drain(void)
+{
+    if (g_draining) return;
+    g_draining = 1;
+    for (int i = 0; i < g_nout; i++) {
+        Out o = g_out[i];
+        if (o.is_log) { if (g_log) g_log(o.user, o.action, o.text); }
+        else if (g_notify) g_notify(o.user, o.text);
+    }
+    g_nout = 0;
+    g_draining = 0;
 }
 
 static void rlogf(const char *user, const char *action, const char *fmt, ...)
@@ -283,7 +335,7 @@ static int clean_name(const char *in, char *out)
     return 1;
 }
 
-RoomErr room_create(const char *user, const char *name, int *id)
+static RoomErr impl_create(const char *user, const char *name, int *id)
 {
     char clean[ROOM_NAME_MAX + 1];
     if (user == NULL) return RM_NOT_IN_ROOM;
@@ -371,7 +423,7 @@ static void remove_member(Room *r, int idx, const char *reason)
     send_join_reqs(r, r->members[0]);
 }
 
-RoomErr room_leave(const char *user)
+static RoomErr impl_leave(const char *user)
 {
     Room *r = find_room_of(user);
     if (r == NULL) return RM_NOT_IN_ROOM;
@@ -394,7 +446,7 @@ static RoomErr owner_check(const char *user, const char *cmd, Room **out)
 }
 
 /* ---- bo vai ---- */
-RoomErr room_set_role(const char *user, const char *role, int on)
+static RoomErr impl_set_role(const char *user, const char *role, int on)
 {
     Room *r = NULL;
     RoomErr e = owner_check(user, "ROLESET", &r);
@@ -414,7 +466,7 @@ RoomErr room_set_role(const char *user, const char *role, int on)
 }
 
 /* ---- xin vao ---- */
-RoomErr room_join_req(const char *user, int id, long long now)
+static RoomErr impl_join_req(const char *user, int id, long long now)
 {
     if (user == NULL) return RM_NOT_IN_ROOM;
     if (room_of(user) != 0) return RM_ALREADY_IN_ROOM;
@@ -438,7 +490,7 @@ RoomErr room_join_req(const char *user, int id, long long now)
     return RM_OK;
 }
 
-RoomErr room_join_cancel(const char *user)
+static RoomErr impl_join_cancel(const char *user)
 {
     int i = find_req(user);
     if (i < 0) return RM_NO_REQUEST;
@@ -450,7 +502,7 @@ RoomErr room_join_cancel(const char *user)
     return RM_OK;
 }
 
-RoomErr room_join_accept(const char *owner, const char *target)
+static RoomErr impl_join_accept(const char *owner, const char *target)
 {
     Room *r = NULL;
     RoomErr e = owner_check(owner, "JOIN_ACCEPT", &r);
@@ -467,7 +519,7 @@ RoomErr room_join_accept(const char *owner, const char *target)
     return enter_room(r, who);
 }
 
-RoomErr room_join_reject(const char *owner, const char *target)
+static RoomErr impl_join_reject(const char *owner, const char *target)
 {
     Room *r = NULL;
     RoomErr e = owner_check(owner, "JOIN_REJECT", &r);
@@ -483,7 +535,7 @@ RoomErr room_join_reject(const char *owner, const char *target)
 }
 
 /* ---- moi ---- */
-RoomErr room_invite(const char *owner, const char *target, long long now)
+static RoomErr impl_invite(const char *owner, const char *target, long long now)
 {
     Room *r = NULL;
     RoomErr e = owner_check(owner, "INVITE", &r);
@@ -511,7 +563,7 @@ RoomErr room_invite(const char *owner, const char *target, long long now)
     return RM_OK;
 }
 
-RoomErr room_invite_accept(const char *user, int id)
+static RoomErr impl_invite_accept(const char *user, int id)
 {
     int i = find_inv(user, id);
     if (i < 0) return RM_NO_INVITE;
@@ -528,7 +580,7 @@ RoomErr room_invite_accept(const char *user, int id)
     return enter_room(r, who);
 }
 
-RoomErr room_invite_reject(const char *user, int id)
+static RoomErr impl_invite_reject(const char *user, int id)
 {
     int i = find_inv(user, id);
     if (i < 0) return RM_NO_INVITE;
@@ -540,7 +592,7 @@ RoomErr room_invite_reject(const char *user, int id)
 }
 
 /* ---- duoi ---- */
-RoomErr room_kick(const char *owner, const char *target)
+static RoomErr impl_kick(const char *owner, const char *target)
 {
     Room *r = NULL;
     RoomErr e = owner_check(owner, "KICK", &r);
@@ -557,7 +609,7 @@ RoomErr room_kick(const char *owner, const char *target)
 }
 
 /* ---- nguoi dung roi di / tiep quan ---- */
-void room_user_gone(const char *user)
+static void impl_user_gone(const char *user)
 {
     if (user == NULL) return;
     char who[USERNAME_MAX + 1];
@@ -567,7 +619,7 @@ void room_user_gone(const char *user)
     cancel_user_pending(who, 0);
 }
 
-void room_resend(const char *user)
+static void impl_resend(const char *user)
 {
     if (user == NULL) return;
     char line[512], who[USERNAME_MAX + 1];
@@ -620,7 +672,7 @@ static int pick_due(long long now, int *is_req)
     return best;
 }
 
-void room_expire(long long now)
+static void impl_expire(long long now)
 {
     int is_req = 0, i;
     while ((i = pick_due(now, &is_req)) >= 0) {
@@ -654,3 +706,30 @@ int room_info_line(int id, const char *prefix, char *out, size_t outsz)
                        r->n, MAX_PLAYERS, mem, k ? roles : "-");
     return (len < 0 || (size_t)len >= outsz) ? -1 : len;
 }
+
+/* ---- API cong khai: doi trang thai xong moi giao thong bao ---- */
+RoomErr room_create(const char *u, const char *name, int *id)
+{ RoomErr e = impl_create(u, name, id); drain(); return e; }
+RoomErr room_leave(const char *u)
+{ RoomErr e = impl_leave(u); drain(); return e; }
+RoomErr room_set_role(const char *u, const char *role, int on)
+{ RoomErr e = impl_set_role(u, role, on); drain(); return e; }
+RoomErr room_join_req(const char *u, int id, long long now)
+{ RoomErr e = impl_join_req(u, id, now); drain(); return e; }
+RoomErr room_join_cancel(const char *u)
+{ RoomErr e = impl_join_cancel(u); drain(); return e; }
+RoomErr room_join_accept(const char *o, const char *t)
+{ RoomErr e = impl_join_accept(o, t); drain(); return e; }
+RoomErr room_join_reject(const char *o, const char *t)
+{ RoomErr e = impl_join_reject(o, t); drain(); return e; }
+RoomErr room_invite(const char *o, const char *t, long long now)
+{ RoomErr e = impl_invite(o, t, now); drain(); return e; }
+RoomErr room_invite_accept(const char *u, int id)
+{ RoomErr e = impl_invite_accept(u, id); drain(); return e; }
+RoomErr room_invite_reject(const char *u, int id)
+{ RoomErr e = impl_invite_reject(u, id); drain(); return e; }
+RoomErr room_kick(const char *o, const char *t)
+{ RoomErr e = impl_kick(o, t); drain(); return e; }
+void room_user_gone(const char *u) { impl_user_gone(u); drain(); }
+void room_resend(const char *u)    { impl_resend(u); drain(); }
+void room_expire(long long now)    { impl_expire(now); drain(); }

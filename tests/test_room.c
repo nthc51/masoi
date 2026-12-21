@@ -555,6 +555,103 @@ static void test_info_line(void)
     room_free();
 }
 
+
+/* ---- chong goi lai: hook goi nguoc room_* ---- */
+static const char *g_trig_user, *g_trig_pat;
+static int g_trig_done;
+
+static void on_notify_re(const char *user, const char *line)
+{
+    on_notify(user, line);
+    if (!g_trig_done && strcmp(user, g_trig_user) == 0 && strstr(line, g_trig_pat)) {
+        g_trig_done = 1;
+        int before = g_nev;
+        room_user_gone(user);
+        CHECK(g_nev == before);      /* khong drain long nhau */
+    }
+}
+
+static void begin_re(const char *user, const char *pat)
+{
+    g_nev = g_nlg = 0;
+    g_trig_user = user; g_trig_pat = pat; g_trig_done = 0;
+    room_init(on_notify_re, on_log, 60000);
+}
+
+static int in_any_room(const char *user)
+{
+    int ids[16], n = room_list(ids, 16);
+    for (int i = 0; i < n; i++) {
+        const Room *r = room_get(ids[i]);
+        for (int k = 0; r && k < r->n; k++)
+            if (strcmp(r->members[k], user) == 0) return 1;
+    }
+    return 0;
+}
+
+static void test_reentrant_user_gone(void)
+{
+    int id;
+    /* A co yeu cau + loi moi nhieu phong, nhan loi moi phong 1; nhan INVITE_END -> A mat ket noi */
+    begin_re("A", "EVT|INVITE_END|");
+    room_create("O1", "R1", &id);
+    room_create("O2", "R2", &id);
+    room_create("O3", "R3", &id);
+    CHECK(room_invite("O1", "A", 1000) == RM_OK);
+    CHECK(room_invite("O3", "A", 1000) == RM_OK);
+    CHECK(room_invite("O2", "A", 1000) == RM_OK);
+    CHECK(room_invite("O2", "B", 1000) == RM_OK);
+    CHECK(room_invite_accept("A", 1) == RM_OK);
+    CHECK(g_trig_done);
+    CHECK(room_of("A") == 0);
+    CHECK(!in_any_room("A"));
+    CHECK(room_get(1) && room_get(1)->n == 1);
+    CHECK(has_ev("O1", "EVT|ROOM_LEAVE|A|DISCONNECTED"));
+    CHECK(room_join_accept("O1", "A") == RM_NO_REQUEST);
+    CHECK(room_invite_accept("A", 2) == RM_NO_INVITE);
+    CHECK(room_invite_accept("A", 3) == RM_NO_INVITE);
+    CHECK(room_next_deadline() == 61000);          /* con loi moi cua B */
+    room_user_gone("B");
+    CHECK(room_next_deadline() == -1);
+    room_free();
+
+    /* thanh vien bi bo giua vong thong bao: moi nguoi con lai van nhan du */
+    begin_re("Bob", "EVT|ROOM_LEAVE|Ann|LEFT");
+    room_create("Ann", "R", &id);
+    join(1, "Ann", "Bob");
+    join(1, "Ann", "Cid");
+    join(1, "Ann", "Dan");
+    CHECK(room_leave("Ann") == RM_OK);
+    CHECK(g_trig_done);
+    const Room *r = room_get(1);
+    CHECK(r && r->n == 2 && strcmp(r->members[0], "Cid") == 0 && strcmp(r->members[1], "Dan") == 0);
+    CHECK(!in_any_room("Ann") && !in_any_room("Bob"));
+    CHECK(has_ev("Cid", "EVT|ROOM_LEAVE|Ann|LEFT"));
+    CHECK(has_ev("Dan", "EVT|ROOM_LEAVE|Ann|LEFT"));
+    CHECK(has_ev("Cid", "EVT|ROOM_LEAVE|Bob|DISCONNECTED"));
+    CHECK(has_ev("Dan", "EVT|ROOM_LEAVE|Bob|DISCONNECTED"));
+    CHECK(has_ev("Cid", "EVT|ROOM_OWNER|Cid") && has_ev("Dan", "EVT|ROOM_OWNER|Cid"));
+    CHECK(!has_log("ROOM_OWNER id=1 new=\n") && !has_log("ROOM_OWNER id=1 new= "));
+    room_free();
+}
+
+static void test_reentrant_order(void)
+{
+    int id;
+    begin();
+    room_create("Ann", "R", &id);
+    join(1, "Ann", "Bob");
+    join(1, "Ann", "Cid");
+    g_nev = g_nlg = 0;
+    CHECK(room_leave("Ann") == RM_OK);
+    int l = ev_index("Bob", "EVT|ROOM_LEAVE|Ann|LEFT");
+    int o = ev_index("Bob", "EVT|ROOM_OWNER|Bob");
+    CHECK(l >= 0 && o >= 0 && l < o);
+    CHECK(has_log("ROOM_LEAVE id=1"));
+    CHECK(has_log("ROOM_OWNER id=1 new=Bob"));
+    room_free();
+}
+
 int main(void)
 {
     test_create_and_get();
@@ -576,6 +673,8 @@ int main(void)
     test_user_gone();
     test_resend();
     test_info_line();
+    test_reentrant_user_gone();
+    test_reentrant_order();
     printf("test_room: %d/%d %s\n", g_checks - g_fails, g_checks,
            g_fails ? "FAIL" : "PASS");
     return g_fails ? 1 : 0;

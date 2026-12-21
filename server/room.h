@@ -27,6 +27,9 @@ typedef struct {
     int       roles[ROLE__COUNT];                       /* 1 = bat */
 } Room;
 
+/* Hop dong hook: chi duoc goi SAU khi trang thai room.c da nhat quan, theo dung thu tu
+ * sinh ra. Hook co the goi bat ky ham room_* nao (thong bao moi duoc giao tiep sau do,
+ * khong giao long nhau). */
 typedef void (*room_notify_fn)(const char *user, const char *line);
 typedef void (*room_log_fn)(const char *user, const char *action, const char *detail);
 
