@@ -3,6 +3,8 @@
 #ifndef WW_ROOM_H
 #define WW_ROOM_H
 
+#include <stddef.h>
+
 #include "../common/config.h"
 #include "../common/protocol.h"
 
@@ -41,5 +43,26 @@ RoomErr room_create(const char *user, const char *name, int *id);
 RoomErr room_leave(const char *user);         /* ly do LEFT */
 RoomErr room_set_role(const char *user, const char *role, int on);
 void room_set_state(int id, RoomState s);
+
+/* now = ms don dieu; han = now + expire_ms cua room_init. Doi tuong so khong phan biet hoa thuong. */
+RoomErr room_join_req(const char *user, int id, long long now);
+RoomErr room_join_cancel(const char *user);
+RoomErr room_join_accept(const char *owner, const char *target);
+RoomErr room_join_reject(const char *owner, const char *target);
+RoomErr room_invite(const char *owner, const char *target, long long now);
+RoomErr room_invite_accept(const char *user, int id);
+RoomErr room_invite_reject(const char *user, int id);
+RoomErr room_kick(const char *owner, const char *target);
+
+/* LOGOUT / mat ket noi: roi phong (DISCONNECTED), huy yeu cau va loi moi cua user. */
+void room_user_gone(const char *user);
+/* Phien tiep quan: gui lai ROOM_INFO, JOIN_REQ (neu chu), INVITED. */
+void room_resend(const char *user);
+
+long long room_next_deadline(void);           /* han som nhat; -1 neu khong co */
+void room_expire(long long now);              /* xu ly moi muc co han <= now */
+
+/* "<prefix>|ROOM_INFO|id|ten|chu|trang thai|k/12|u1,u2|VAI1,VAI2"; -1 neu khong co/cat cut. */
+int room_info_line(int id, const char *prefix, char *out, size_t outsz);
 
 #endif
