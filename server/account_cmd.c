@@ -81,6 +81,7 @@ void cmd_login(int cid, char **f, int nf)
     session_login(cid, a->name);   /* ten goc luc dang ky; kick phien cu neu co */
     net_sendf(cid, "OK|%s|%s", proto_cmd_info(CMD_LOGIN)->name, a->name);
     session_log(cid, "LOGIN", "%s", "");
+    session_fire_login(cid);   /* sau OK|LOGIN: gui lai trang thai phong */
 }
 
 void cmd_logout(int cid, char **f, int nf)

@@ -14,6 +14,8 @@
 #include "dispatch.h"
 #include "logger.h"
 #include "net.h"
+#include "room.h"
+#include "room_cmd.h"
 #include "session.h"
 
 static volatile sig_atomic_t g_running = 1;
@@ -116,6 +118,7 @@ int main(int argc, char **argv)
         return 1;
     }
     session_init();
+    room_cmd_init();
     if (open_wake_pipe() < 0) {
         perror("pipe");
         close_wake_pipe();
@@ -143,13 +146,16 @@ int main(int argc, char **argv)
 
     int rc = 0;
     while (g_running) {
-        if (net_poll_once(-1) < 0) {
+        int tmo = (int)room_cmd_poll_timeout(util_now_ms());
+        if (net_poll_once(tmo) < 0) {
             perror("poll");
             rc = 1;
             break;
         }
+        room_expire(util_now_ms());
     }
     net_shutdown();
+    room_free();
     close_wake_pipe();
     acc_free();
     log_event(NULL, NULL, "SERVER_STOP", "%s", "");

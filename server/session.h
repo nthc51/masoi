@@ -12,6 +12,12 @@ int         session_find(const char *user);   /* cid dang giu user (khong phan b
  * xoa phien cua no, net_close no, log KICK_OLD_SESSION. Tra cid bi kick hoac -1. */
 int         session_login(int cid, const char *user);
 void        session_logout(int cid);
+typedef void (*session_user_fn)(int cid, const char *user);
+/* on_end: phien ket thuc do LOGOUT hoac mat ket noi; KHONG goi cho phien cu bi
+ * phien moi tiep quan (session_login). on_login: sau khi dang nhap thanh cong
+ * (do cmd_login goi sau khi da gui OK|LOGIN). Hook NULL thi bo qua. */
+void        session_set_hooks(session_user_fn on_end, session_user_fn on_login);
+void        session_fire_login(int cid);   /* goi on_login cho phien cua cid */
 /* Ten cac user dang dang nhap, sap tang (khong phan biet hoa thuong). Tra so ten. */
 int         session_online(const char **names, int max);
 /* log_event voi peer = net_peer(cid), user = session_user(cid) */

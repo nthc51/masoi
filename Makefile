@@ -8,7 +8,8 @@ OBJ     = $(BIN)/obj
 
 COMMON_SRCS = common/protocol.c common/util.c
 SERVER_SRCS = server/main.c server/net.c server/dispatch.c server/logger.c \
-              server/account.c server/session.c server/account_cmd.c $(COMMON_SRCS)
+              server/account.c server/session.c server/account_cmd.c \
+              server/room.c server/room_cmd.c $(COMMON_SRCS)
 CLIENT_SRCS = client/main.c client/commands.c client/ui.c client/online.c $(COMMON_SRCS)
 
 TEST_PROTOCOL_SRCS  = tests/test_protocol.c client/commands.c client/online.c $(COMMON_SRCS)
@@ -65,6 +66,7 @@ test: all
 	./$(BIN)/test_room
 	python3 tests/test_net.py $(BIN)/server
 	python3 tests/test_session.py $(BIN)/server
+	python3 tests/test_room.py $(BIN)/server
 
 VG = valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=1 -q
 # client: ma 1 la ket qua hop le (mat ket noi) nen valgrind bao loi bang 99
@@ -76,6 +78,7 @@ valgrind: all
 	$(VG) bin/test_room
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
+	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server
 
 clean:
 	rm -rf $(BIN)

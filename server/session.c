@@ -14,11 +14,42 @@
 
 static char g_user[MAX_CLIENTS][USERNAME_MAX + 1];   /* "" = chua dang nhap */
 
+static char g_taken[MAX_CLIENTS];   /* 1 = phien bi tiep quan, on_close khong goi on_end */
+static session_user_fn g_on_end, g_on_login;
+
 static int valid_cid(int cid) { return cid >= 0 && cid < MAX_CLIENTS; }
 
 void session_init(void)
 {
-    for (int i = 0; i < MAX_CLIENTS; i++) g_user[i][0] = '\0';
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        g_user[i][0] = '\0';
+        g_taken[i] = 0;
+    }
+}
+
+void session_set_hooks(session_user_fn on_end, session_user_fn on_login)
+{
+    g_on_end = on_end;
+    g_on_login = on_login;
+}
+
+void session_fire_login(int cid)
+{
+    if (g_on_login && valid_cid(cid) && g_user[cid][0] != '\0') {
+        char u[USERNAME_MAX + 1];
+        snprintf(u, sizeof u, "%s", g_user[cid]);
+        g_on_login(cid, u);
+    }
+}
+
+/* xoa phien cua cid; neu co user thi bao on_end (user copy ra truoc) */
+static void end_session(int cid)
+{
+    if (!valid_cid(cid) || g_user[cid][0] == '\0') return;
+    char u[USERNAME_MAX + 1];
+    snprintf(u, sizeof u, "%s", g_user[cid]);
+    g_user[cid][0] = '\0';
+    if (g_on_end) g_on_end(cid, u);
 }
 
 const char *session_user(int cid)
@@ -47,14 +78,23 @@ void session_log(int cid, const char *action, const char *fmt, ...)
 
 void session_on_open(int cid)
 {
-    if (valid_cid(cid)) g_user[cid][0] = '\0';
+    if (valid_cid(cid)) {
+        g_user[cid][0] = '\0';
+        g_taken[cid] = 0;
+    }
     session_log(cid, "CONNECT", "%s", "");
 }
 
 void session_on_close(int cid)
 {
     session_log(cid, "DISCONNECT", "%s", "");
-    if (valid_cid(cid)) g_user[cid][0] = '\0';
+    if (!valid_cid(cid)) return;
+    if (g_taken[cid]) {   /* bi tiep quan: chi xoa phien, khong roi phong */
+        g_taken[cid] = 0;
+        g_user[cid][0] = '\0';
+        return;
+    }
+    end_session(cid);
 }
 
 int session_login(int cid, const char *user)
@@ -70,7 +110,9 @@ int session_login(int cid, const char *user)
         log_event(net_peer(old), oldname, "KICK_OLD_SESSION", "boi %s", np ? np : "-");
         /* hook on_close log DISCONNECT va xoa phien; net.c khong xu ly them
          * dong nao cua 'old' sau khi da danh dau dong */
+        g_taken[old] = 1;
         net_close(old);
+        g_taken[old] = 0;
         g_user[old][0] = '\0';
     }
     snprintf(g_user[cid], sizeof g_user[cid], "%s", user);
@@ -93,5 +135,5 @@ int session_online(const char **names, int max)
 
 void session_logout(int cid)
 {
-    if (valid_cid(cid)) g_user[cid][0] = '\0';
+    end_session(cid);
 }
