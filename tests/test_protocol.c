@@ -5,6 +5,7 @@
 
 #include "../common/config.h"
 #include "../common/protocol.h"
+#include "../client/commands.h"
 
 static int g_checks, g_fails;
 
@@ -245,6 +246,56 @@ static void test_find_cmd(void)
     CHECK(proto_cmd_info((CmdId)CMD__COUNT) == NULL);
 }
 
+/* ---- client/commands.c ---- */
+static void test_cmd_translate(void)
+{
+    char out[MAX_LINE + 1];
+    CHECK(cmd_translate("/ping", out, sizeof out) == CL_SEND && strcmp(out, "PING") == 0);
+    CHECK(cmd_translate("/quit", out, sizeof out) == CL_QUIT);
+    CHECK(cmd_translate("/raw X|Y", out, sizeof out) == CL_SEND && strcmp(out, "X|Y") == 0);
+    CHECK(cmd_translate("/help", out, sizeof out) == CL_NONE);
+    CHECK(cmd_translate("/abc", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("xin chao", out, sizeof out) == CL_SEND
+          && strcmp(out, "CHAT|xin chao") == 0);
+    CHECK(cmd_translate("", out, sizeof out) == CL_NONE);
+    /* bien: /raw rong, ten lenh co tien to giong, out qua nho */
+    CHECK(cmd_translate("/raw", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/raw ", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/pingx", out, sizeof out) == CL_LOCAL_ERR);
+    char small[4];
+    CHECK(cmd_translate("xin chao", small, sizeof small) == CL_LOCAL_ERR);
+}
+
+/* Ket qua dai dung MAX_LINE thi gui; vuot MAX_LINE thi CL_LOCAL_ERR, khong cat cut,
+ * ke ca khi bo dem out du lon. */
+static void test_cmd_translate_max_line(void)
+{
+    static char big[2 * MAX_LINE + 16];
+    char in[MAX_LINE + 16];
+    char *a;
+
+    /* /raw <MAX_LINE byte> -> dung MAX_LINE */
+    a = repeat_char('A', MAX_LINE);
+    snprintf(in, sizeof in, "/raw %s", a);
+    CHECK(cmd_translate(in, big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
+    free(a);
+
+    /* /raw <MAX_LINE+1 byte> -> loi, out khong chua dong bi cat */
+    a = repeat_char('A', MAX_LINE + 1);
+    snprintf(in, sizeof in, "/raw %s", a);
+    CHECK(cmd_translate(in, big, sizeof big) == CL_LOCAL_ERR && big[0] != 'A');
+    free(a);
+
+    /* CHAT|<MAX_LINE-5> = MAX_LINE -> gui; them 1 byte -> loi */
+    a = repeat_char('b', MAX_LINE - 5);
+    CHECK(cmd_translate(a, big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
+    free(a);
+    a = repeat_char('b', MAX_LINE - 4);
+    CHECK(cmd_translate(a, big, sizeof big) == CL_LOCAL_ERR
+          && strncmp(big, "CHAT|", 5) != 0);
+    free(a);
+}
+
 int main(void)
 {
     test_lb_crlf_boundary();
@@ -264,6 +315,8 @@ int main(void)
     test_split_no_sep();
     test_split_edge();
     test_find_cmd();
+    test_cmd_translate();
+    test_cmd_translate_max_line();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;
