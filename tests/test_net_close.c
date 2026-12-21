@@ -106,13 +106,17 @@ static void test_close_mid_batch(void)
 }
 
 /* Dong ngay sau khi xep hang: du lieu van toi client roi moi EOF.
- * Client cung gui them du lieu chua doc (server phai xa, khong RST). */
+ * Sau QUIT gui them PAD_BYTES (> 1 lan recv 16 KB cua handle_read), nen khi
+ * don slot van con byte chua doc trong kernel: server phai xa, khong RST. */
+#define PAD_BYTES 30000
 static void test_flush_on_close(void)
 {
     rec_reset();
     int c = connect_client();
-    const char *msg = "QUIT\nPING\nPING\n";
-    CHECK(send(c, msg, strlen(msg), 0) == (ssize_t)strlen(msg));
+    static char msg[5 + PAD_BYTES];
+    memcpy(msg, "QUIT\n", 5);
+    for (size_t i = 5; i < sizeof msg; i += 5) memcpy(msg + i, "PING\n", 5);
+    CHECK(send(c, msg, sizeof msg, 0) == (ssize_t)sizeof msg);
     rounds(3);
     CHECK(g_nrec == 1 && strcmp(g_rec[0], "QUIT") == 0);
 
@@ -120,12 +124,22 @@ static void test_flush_on_close(void)
     size_t got = 0;
     for (;;) {
         ssize_t r = recv(c, b + got, sizeof b - 1 - got, 0);
-        if (r <= 0) { CHECK(r == 0); break; }   /* EOF sach, khong reset */
+        if (r <= 0) {   /* EOF sach (0), khong phai ECONNRESET */
+            CHECK(r == 0);
+            if (r < 0) printf("  recv: %s\n", strerror(errno));
+            break;
+        }
         got += (size_t)r;
         if (got >= sizeof b - 1) break;
     }
     b[got] = '\0';
     CHECK(strcmp(b, "BYE\n") == 0);
+    /* Linux: recv tra 0 sau FIN ke ca khi RST den sau, nen kiem tra them
+     * SO_ERROR: RST (do close() khi con byte chua doc) dat loi o day. */
+    int err = -1;
+    socklen_t el = sizeof err;
+    CHECK(getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == 0);
+    if (err != 0) printf("  SO_ERROR: %s\n", strerror(err));
     close(c);
 }
 

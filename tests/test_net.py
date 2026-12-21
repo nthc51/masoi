@@ -65,25 +65,35 @@ class Server:
         wrapper = shlex.split(os.environ.get("WW_SERVER_WRAPPER", ""))
         cmd = wrapper + [os.path.abspath(path), str(self.port)]
         self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE)
+        self.out = b""   # stdout server da doc (doc bang os.read, khong chan)
         try:
             self._wait_listening()
         except BaseException:
             self.kill()
             raise
 
-    def _wait_listening(self):
-        deadline = time.monotonic() + 5 * SLOW
-        while time.monotonic() < deadline:
+    def wait_stdout(self, text, timeout):
+        """Cho toi khi stdout server co dong bat dau bang 'text' (bytes).
+        Doc bang select + os.read nen khong bao gio chan qua 'timeout' s."""
+        deadline = time.monotonic() + timeout
+        fd = self.proc.stdout.fileno()
+        while True:
+            if any(l.startswith(text) for l in self.out.split(b"\n")):
+                return True
             left = deadline - time.monotonic()
-            r, _, _ = select.select([self.proc.stdout], [], [], max(left, 0))
+            if left <= 0:
+                return False
+            r, _, _ = select.select([fd], [], [], left)
             if not r:
-                break
-            out = self.proc.stdout.readline()
-            if not out:
-                break
-            if out.startswith(b"listening"):
-                return
-        raise RuntimeError("server khong in 'listening'")
+                return False
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return False
+            self.out += chunk
+
+    def _wait_listening(self):
+        if not self.wait_stdout(b"listening", 5 * SLOW):
+            raise RuntimeError("server khong in 'listening'")
 
     def stop(self):
         """SIGTERM, cho thoat; tra ma thoat (None neu phai kill)."""
@@ -240,6 +250,8 @@ def test_slow_reader(srv):
         th.join(10 * SLOW)
         expect(not th.is_alive(), "server khong ngat client khong doc")
         expect(wait_eof(slow, 5 * SLOW), "socket slow khong bi server dong")
+        expect(srv.wait_stdout(b"drop slow client", 2 * SLOW),
+               "server khong in 'drop slow client'")
     finally:
         stop.set()
         try:
@@ -254,7 +266,7 @@ def test_slow_reader(srv):
 def test_abrupt_close_server_survives(srv):
     b = Bot(srv.port)
     try:
-        b.send_raw(b"PING\n" * 50000)
+        b.send_raw(b"PING\n" * 5000)   # tra loi 65 KB < OUTQ_LIMIT: khong bi drop
     except OSError:
         pass
     b.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
