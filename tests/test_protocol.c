@@ -303,11 +303,44 @@ static void test_cmd_translate_account(void)
     CHECK(cmd_translate("/online x", out, n) == CL_LOCAL_ERR);
 }
 
+static void test_cmd_translate_room(void)
+{
+    char out[MAX_LINE + 1];
+    size_t n = sizeof out;
+    CHECK(tr("/rooms", out, n, "ROOM_LIST"));
+    CHECK(tr("/create Phong thu", out, n, "ROOM_CREATE|Phong thu"));
+    CHECK(tr("/create   Phong  hai", out, n, "ROOM_CREATE|Phong  hai"));
+    CHECK(tr("/info", out, n, "ROOM_INFO"));
+    CHECK(tr("/roles", out, n, "ROOM_INFO"));
+    CHECK(tr("/leave", out, n, "ROOM_LEAVE"));
+    CHECK(tr("/join 3", out, n, "JOIN_REQ|3"));
+    CHECK(tr("/cancel", out, n, "JOIN_CANCEL"));
+    CHECK(tr("/accept bob", out, n, "JOIN_ACCEPT|bob"));
+    CHECK(tr("/reject bob", out, n, "JOIN_REJECT|bob"));
+    CHECK(tr("/invite bob", out, n, "INVITE|bob"));
+    CHECK(tr("/agree 2", out, n, "INVITE_ACCEPT|2"));
+    CHECK(tr("/decline 2", out, n, "INVITE_REJECT|2"));
+    CHECK(tr("/kick bob", out, n, "KICK|bob"));
+    CHECK(tr("/role witch off", out, n, "ROLESET|witch|off"));
+    CHECK(cmd_translate("/create", out, n) == CL_LOCAL_ERR
+          && strncmp(out, "Dung: /create", 13) == 0);
+    CHECK(cmd_translate("/create   ", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/create a|b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/join", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/join 1 2", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/role witch", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/role witch on x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/rooms x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/kick", out, n) == CL_LOCAL_ERR);
+}
+
 /* Ten lenh client gui phai khop protocol.h (loi bai dau gia: lech ten/so truong). */
 static void test_client_matches_protocol(void)
 {
     static const char *const slash[] = { "ping", "register", "login", "logout",
-        "chpass", "profile", "top", "online" };
+        "chpass", "profile", "top", "online", "rooms", "create", "info", "roles",
+        "leave", "join", "cancel", "accept", "reject", "invite", "agree",
+        "decline", "kick", "role" };
     int seen[CMD__COUNT] = { 0 };
     char in[128], out[MAX_LINE + 1];
     for (size_t s = 0; s < sizeof slash / sizeof slash[0]; s++) {
@@ -326,17 +359,7 @@ static void test_client_matches_protocol(void)
             seen[id] = 1;
         }
     }
-    /* Task 5 (Buoc 3) xoa danh sach nay */
-    static const CmdId CLIENT_PENDING[] = { CMD_ROOM_CREATE, CMD_ROOM_LIST,
-        CMD_ROOM_INFO, CMD_ROOM_LEAVE, CMD_JOIN_REQ, CMD_JOIN_CANCEL,
-        CMD_JOIN_ACCEPT, CMD_JOIN_REJECT, CMD_INVITE, CMD_INVITE_ACCEPT,
-        CMD_INVITE_REJECT, CMD_KICK, CMD_ROLESET };
-    for (int i = 0; i < CMD__COUNT; i++) {
-        int pending = 0;
-        for (size_t k = 0; k < sizeof CLIENT_PENDING / sizeof CLIENT_PENDING[0]; k++)
-            if ((int)CLIENT_PENDING[k] == i) pending = 1;
-        if (!pending) CHECK(seen[i]);
-    }
+    for (int i = 0; i < CMD__COUNT; i++) CHECK(seen[i]);
 
     /* tien to ONLINE cua online.c phai la "OK|<ten ONLINE>|" */
     OnlineAcc a;
@@ -465,6 +488,7 @@ int main(void)
     test_find_cmd();
     test_cmd_translate();
     test_cmd_translate_account();
+    test_cmd_translate_room();
     test_online_acc();
     test_client_matches_protocol();
     test_roles();

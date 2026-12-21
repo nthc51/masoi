@@ -10,6 +10,10 @@ static const char HELP_TEXT[] =
     "Lenh: /ping  /raw <dong giao thuc>  /help  /quit\n"
     "Tai khoan: /register <ten> <mk>  /login <ten> <mk>  /logout\n"
     "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online\n"
+    "Phong: /rooms  /create <ten phong>  /info  /roles  /leave\n"
+    "       /join <id>  /cancel  /accept <ten>  /reject <ten>\n"
+    "       /invite <ten>  /agree <id>  /decline <id>  /kick <ten>\n"
+    "       /role <vai> on|off\n"
     "Dong khong bat dau bang '/' duoc gui thanh CHAT.";
 
 /* Ghi thong bao vao out, tra ve act. */
@@ -36,20 +40,36 @@ static int is_cmd(const char *word, size_t wlen, const char *name)
     return strlen(name) == wlen && memcmp(word, name, wlen) == 0;
 }
 
-/* Lenh tai khoan: ten go -> dong giao thuc, so tham so min..max. */
+/* Bang lenh chung (tai khoan + phong): ten go -> dong giao thuc, so tham
+ * so min..max. tail=1: lay ca phan con lai cua dong lam 1 tham so. */
 typedef struct {
     const char *name, *proto, *usage;
     int min_args, max_args;
+    int tail;
 } AcctCmd;
 
 static const AcctCmd ACCT_CMDS[] = {
-    { "register", "REGISTER",    "Dung: /register <ten> <mat khau>", 2, 2 },
-    { "login",    "LOGIN",       "Dung: /login <ten> <mat khau>",    2, 2 },
-    { "logout",   "LOGOUT",      "Dung: /logout",                    0, 0 },
-    { "chpass",   "CHPASS",      "Dung: /chpass <mat khau cu> <mat khau moi>", 2, 2 },
-    { "profile",  "PROFILE",     "Dung: /profile [ten]",             0, 1 },
-    { "top",      "LEADERBOARD", "Dung: /top",                       0, 0 },
-    { "online",   "ONLINE",      "Dung: /online",                    0, 0 },
+    { "register", "REGISTER",    "Dung: /register <ten> <mat khau>", 2, 2, 0 },
+    { "login",    "LOGIN",       "Dung: /login <ten> <mat khau>",    2, 2, 0 },
+    { "logout",   "LOGOUT",      "Dung: /logout",                    0, 0, 0 },
+    { "chpass",   "CHPASS",      "Dung: /chpass <mat khau cu> <mat khau moi>", 2, 2, 0 },
+    { "profile",  "PROFILE",     "Dung: /profile [ten]",             0, 1, 0 },
+    { "top",      "LEADERBOARD", "Dung: /top",                       0, 0, 0 },
+    { "online",   "ONLINE",      "Dung: /online",                    0, 0, 0 },
+    { "rooms",    "ROOM_LIST",   "Dung: /rooms",                     0, 0, 0 },
+    { "create",   "ROOM_CREATE", "Dung: /create <ten phong>",        1, 1, 1 },
+    { "info",     "ROOM_INFO",   "Dung: /info",                      0, 0, 0 },
+    { "roles",    "ROOM_INFO",   "Dung: /roles",                     0, 0, 0 },
+    { "leave",    "ROOM_LEAVE",  "Dung: /leave",                     0, 0, 0 },
+    { "join",     "JOIN_REQ",    "Dung: /join <id phong>",           1, 1, 0 },
+    { "cancel",   "JOIN_CANCEL", "Dung: /cancel",                    0, 0, 0 },
+    { "accept",   "JOIN_ACCEPT", "Dung: /accept <ten>",              1, 1, 0 },
+    { "reject",   "JOIN_REJECT", "Dung: /reject <ten>",              1, 1, 0 },
+    { "invite",   "INVITE",      "Dung: /invite <ten>",              1, 1, 0 },
+    { "agree",    "INVITE_ACCEPT", "Dung: /agree <id phong>",        1, 1, 0 },
+    { "decline",  "INVITE_REJECT", "Dung: /decline <id phong>",      1, 1, 0 },
+    { "kick",     "KICK",        "Dung: /kick <ten>",                1, 1, 0 },
+    { "role",     "ROLESET",     "Dung: /role <vai> on|off",         2, 2, 0 },
 };
 
 #define MAX_ACCT_ARGS 2
@@ -74,7 +94,17 @@ static ClAction do_acct(const AcctCmd *c, const char *arg, char *out, size_t out
 {
     const char *toks[MAX_ACCT_ARGS + 1];
     size_t lens[MAX_ACCT_ARGS + 1];
-    int n = split_args(arg, toks, lens);
+    int n;
+    if (c->tail) {
+        /* 1 tham so = ca phan con lai, bo cach cuoi dong */
+        size_t l = strlen(arg);
+        while (l > 0 && arg[l - 1] == ' ') l--;
+        toks[0] = arg;
+        lens[0] = l;
+        n = l > 0 ? 1 : 0;
+    } else {
+        n = split_args(arg, toks, lens);
+    }
     if (n < c->min_args || n > c->max_args) return say(CL_LOCAL_ERR, out, outsz, c->usage);
 
     char body[MAX_LINE + 1];

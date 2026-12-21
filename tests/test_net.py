@@ -244,6 +244,21 @@ def test_client_account_smoke(srv):
            "in tho OK|ONLINE: %r" % out)
 
 
+def test_client_room_smoke(srv):
+    r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
+                       input=b"/register rm_c secret1\n/login rm_c secret1\n"
+                             b"/create Phong thu\n/rooms\n/role witch off\n"
+                             b"/info\n/leave\n/quit\n",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=5 * SLOW)
+    out = strip_ansi(r.stdout)
+    lines = out.splitlines()
+    expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
+    for want in ("OK|ROOM_CREATE|", "OK|ROOM_LIST|1/1|", "OK|ROLESET|WITCH|OFF",
+                 "OK|ROOM_INFO|", "OK|ROOM_LEAVE"):
+        expect(any(want in l for l in lines), "thieu %s: %r" % (want, out))
+
+
 def test_client_stdin_pipe_no_busy_loop(srv):
     """stdin la pipe de mo 1 s roi dong (EOF, khong /quit): client khong ton CPU
     khi cho, va thoat 0 ngay sau EOF."""
@@ -391,6 +406,7 @@ TESTS = [
     test_server_full,
     test_client_smoke,
     test_client_account_smoke,
+    test_client_room_smoke,
     test_client_stdin_pipe_no_busy_loop,
     test_client_server_closes_after_quit,
     test_client_server_closes_after_eof,
