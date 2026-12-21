@@ -6,6 +6,7 @@
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "../client/commands.h"
+#include "../client/online.h"
 #include "../common/util.h"
 
 static int g_checks, g_fails;
@@ -271,6 +272,67 @@ static void test_cmd_translate(void)
     CHECK(cmd_translate("xin chao", small, sizeof small) == CL_LOCAL_ERR);
 }
 
+static int tr(const char *in, char *out, size_t sz, const char *want)
+{
+    return cmd_translate(in, out, sz) == CL_SEND && strcmp(out, want) == 0;
+}
+
+static void test_cmd_translate_account(void)
+{
+    char out[MAX_LINE + 1];
+    size_t n = sizeof out;
+    CHECK(tr("/register bob secret1", out, n, "REGISTER|bob|secret1"));
+    CHECK(tr("/login bob secret1", out, n, "LOGIN|bob|secret1"));
+    CHECK(tr("/logout", out, n, "LOGOUT"));
+    CHECK(tr("/chpass old1234 new1234", out, n, "CHPASS|old1234|new1234"));
+    CHECK(tr("/profile", out, n, "PROFILE"));
+    CHECK(tr("/profile bob", out, n, "PROFILE|bob"));
+    CHECK(tr("/top", out, n, "LEADERBOARD"));
+    CHECK(tr("/online", out, n, "ONLINE"));
+    CHECK(tr("/login   bob    secret1  ", out, n, "LOGIN|bob|secret1"));
+    CHECK(cmd_translate("/login bob", out, n) == CL_LOCAL_ERR
+          && strncmp(out, "Dung: /login", 12) == 0);
+    CHECK(cmd_translate("/login bob a b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/login bo|b secret1", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/register bob", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/chpass a", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/profile a b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/profile a|b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/top x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/logout x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/online x", out, n) == CL_LOCAL_ERR);
+}
+
+static void test_online_acc(void)
+{
+    OnlineAcc a;
+    char out[512];
+    int done;
+    online_init(&a);
+    CHECK(online_feed(&a, "OK|PING|PONG", out, sizeof out, &done) == 0);
+    CHECK(online_feed(&a, "OK|ONLINE|1/2|ann,bob", out, sizeof out, &done) == 1 && !done);
+    CHECK(online_feed(&a, "OK|ONLINE|2/2|cat", out, sizeof out, &done) == 1 && done);
+    CHECK(strcmp(out, "Online (3): ann, bob, cat") == 0);
+    /* i quay lai 1 giua chung -> bat dau lai */
+    online_feed(&a, "OK|ONLINE|1/2|x", out, sizeof out, &done);
+    online_feed(&a, "OK|ONLINE|1/1|ann", out, sizeof out, &done);
+    CHECK(done && strcmp(out, "Online (1): ann") == 0);
+    /* dong hong -> reset, khong in */
+    online_feed(&a, "OK|ONLINE|1/2|x", out, sizeof out, &done);
+    CHECK(online_feed(&a, "OK|ONLINE|zz|y", out, sizeof out, &done) == 1 && !done);
+    CHECK(online_feed(&a, "OK|ONLINE|2/2|y", out, sizeof out, &done) == 1 && !done);
+    /* qua 200 ten: bo phan thua */
+    char row[1500];
+    size_t len = 0;
+    for (int i = 0; i < 210; i++)
+        len += (size_t)snprintf(row + len, sizeof row - len, "%su%d", i ? "," : "", i);
+    char line[1700];
+    snprintf(line, sizeof line, "OK|ONLINE|1/1|%s", row);
+    static char big[8192];
+    online_feed(&a, line, big, sizeof big, &done);
+    CHECK(done && strncmp(big, "Online (200): ", 14) == 0);
+}
+
 /* Ket qua dai dung MAX_LINE thi gui; vuot MAX_LINE thi CL_LOCAL_ERR, khong cat cut,
  * ke ca khi bo dem out du lon. */
 static void test_cmd_translate_max_line(void)
@@ -333,6 +395,8 @@ int main(void)
     test_split_edge();
     test_find_cmd();
     test_cmd_translate();
+    test_cmd_translate_account();
+    test_online_acc();
     test_cmd_translate_max_line();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);

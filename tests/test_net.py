@@ -228,6 +228,22 @@ def strip_ansi(b):
     return re.sub(r"\x1b\[[0-9;]*m", "", b.decode("utf-8", "replace"))
 
 
+def test_client_account_smoke(srv):
+    r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
+                       input=b"/register zed_c secret1\n/login zed_c secret1\n"
+                             b"/profile\n/online\n/quit\n",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=5 * SLOW)
+    out = strip_ansi(r.stdout)
+    lines = out.splitlines()
+    expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
+    for want in ("OK|REGISTER|zed_c", "OK|LOGIN|zed_c", "OK|PROFILE|zed_c|0|0|0|0"):
+        expect(any(want in l for l in lines), "thieu %s: %r" % (want, out))
+    expect(any("Online (1): zed_c" in l for l in lines), "thieu Online: %r" % out)
+    expect(not any(l.startswith("OK|ONLINE|") for l in lines),
+           "in tho OK|ONLINE: %r" % out)
+
+
 def test_client_stdin_pipe_no_busy_loop(srv):
     """stdin la pipe de mo 1 s roi dong (EOF, khong /quit): client khong ton CPU
     khi cho, va thoat 0 ngay sau EOF."""
@@ -374,6 +390,7 @@ TESTS = [
     test_abrupt_close_server_survives,
     test_server_full,
     test_client_smoke,
+    test_client_account_smoke,
     test_client_stdin_pipe_no_busy_loop,
     test_client_server_closes_after_quit,
     test_client_server_closes_after_eof,

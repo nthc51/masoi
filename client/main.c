@@ -15,6 +15,7 @@
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "commands.h"
+#include "online.h"
 #include "ui.h"
 
 #define QUIT_DRAIN_MS 500   /* sau /quit: cho nhan not phan hoi */
@@ -25,6 +26,7 @@ typedef struct {
     int     lost;           /* mat ket noi toi server */
     LineBuf from_sock;
     LineBuf from_stdin;
+    OnlineAcc online;       /* gom OK|ONLINE nhieu dong */
 } Client;
 
 static int connect_to(const char *host, const char *port)
@@ -94,9 +96,18 @@ static int on_stdin_line(void *ctx, char *line, int too_long)
 
 static int on_sock_line(void *ctx, char *line, int too_long)
 {
-    (void)ctx;
-    if (too_long) ui_info("Server gui dong qua dai, bo qua");
-    else ui_show_line(line);
+    Client *c = ctx;
+    if (too_long) {
+        ui_info("Server gui dong qua dai, bo qua");
+        return 0;
+    }
+    char msg[ONLINE_MAX_NAMES * 24 + 64];
+    int done = 0;
+    if (online_feed(&c->online, line, msg, sizeof msg, &done)) {
+        if (done) ui_info("%s", msg);       /* ONLINE: chi in dong tong hop */
+    } else {
+        ui_show_line(line);
+    }
     return 0;
 }
 
@@ -222,6 +233,7 @@ int main(int argc, char **argv)
     memset(&c, 0, sizeof c);
     lb_init(&c.from_sock);
     lb_init(&c.from_stdin);
+    online_init(&c.online);
     c.sock = connect_to(host, port);
     if (c.sock < 0) return 1;
 

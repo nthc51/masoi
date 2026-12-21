@@ -8,6 +8,8 @@
 
 static const char HELP_TEXT[] =
     "Lenh: /ping  /raw <dong giao thuc>  /help  /quit\n"
+    "Tai khoan: /register <ten> <mk>  /login <ten> <mk>  /logout\n"
+    "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online\n"
     "Dong khong bat dau bang '/' duoc gui thanh CHAT.";
 
 /* Ghi thong bao vao out, tra ve act. */
@@ -34,6 +36,61 @@ static int is_cmd(const char *word, size_t wlen, const char *name)
     return strlen(name) == wlen && memcmp(word, name, wlen) == 0;
 }
 
+/* Lenh tai khoan: ten go -> dong giao thuc, so tham so min..max. */
+typedef struct {
+    const char *name, *proto, *usage;
+    int min_args, max_args;
+} AcctCmd;
+
+static const AcctCmd ACCT_CMDS[] = {
+    { "register", "REGISTER",    "Dung: /register <ten> <mat khau>", 2, 2 },
+    { "login",    "LOGIN",       "Dung: /login <ten> <mat khau>",    2, 2 },
+    { "logout",   "LOGOUT",      "Dung: /logout",                    0, 0 },
+    { "chpass",   "CHPASS",      "Dung: /chpass <mat khau cu> <mat khau moi>", 2, 2 },
+    { "profile",  "PROFILE",     "Dung: /profile [ten]",             0, 1 },
+    { "top",      "LEADERBOARD", "Dung: /top",                       0, 0 },
+    { "online",   "ONLINE",      "Dung: /online",                    0, 0 },
+};
+
+#define MAX_ACCT_ARGS 2
+
+/* Tach arg theo dau cach vao toks (toi da MAX_ACCT_ARGS+1 de bat thua).
+ * Tra so token. */
+static int split_args(const char *arg, const char *toks[], size_t lens[])
+{
+    int n = 0;
+    while (*arg != '\0') {
+        while (*arg == ' ') arg++;
+        if (*arg == '\0') break;
+        size_t l = strcspn(arg, " ");
+        if (n <= MAX_ACCT_ARGS) { toks[n] = arg; lens[n] = l; }
+        n++;
+        arg += l;
+    }
+    return n;
+}
+
+static ClAction do_acct(const AcctCmd *c, const char *arg, char *out, size_t outsz)
+{
+    const char *toks[MAX_ACCT_ARGS + 1];
+    size_t lens[MAX_ACCT_ARGS + 1];
+    int n = split_args(arg, toks, lens);
+    if (n < c->min_args || n > c->max_args) return say(CL_LOCAL_ERR, out, outsz, c->usage);
+
+    char body[MAX_LINE + 1];
+    size_t pos = 0;
+    body[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        if (memchr(toks[i], '|', lens[i]) != NULL)
+            return say(CL_LOCAL_ERR, out, outsz, "Tham so khong duoc chua dau '|'");
+        int w = snprintf(body + pos, sizeof body - pos, "|%.*s", (int)lens[i], toks[i]);
+        if (w < 0 || (size_t)w >= sizeof body - pos)
+            return say(CL_LOCAL_ERR, out, outsz, "Dong qua dai, khong gui");
+        pos += (size_t)w;
+    }
+    return emit(out, outsz, c->proto, body);
+}
+
 ClAction cmd_translate(const char *input, char *out, size_t outsz)
 {
     if (outsz > 0) out[0] = '\0';
@@ -52,5 +109,8 @@ ClAction cmd_translate(const char *input, char *out, size_t outsz)
         if (*arg == '\0') return say(CL_LOCAL_ERR, out, outsz, "Dung: /raw <dong giao thuc>");
         return emit(out, outsz, "", arg);
     }
+    for (size_t i = 0; i < sizeof ACCT_CMDS / sizeof ACCT_CMDS[0]; i++)
+        if (is_cmd(word, wlen, ACCT_CMDS[i].name))
+            return do_acct(&ACCT_CMDS[i], arg, out, outsz);
     return say(CL_LOCAL_ERR, out, outsz, "Lenh khong ro, go /help");
 }
