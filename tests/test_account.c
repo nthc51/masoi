@@ -270,6 +270,34 @@ static void test_save_io_error(void)
     tmp_end();
 }
 
+static void test_unreadable_file(void)
+{
+    char buf[512];
+    if (geteuid() == 0) { printf("SKIP test_unreadable_file (root)\n"); return; }
+    tmp_begin();
+    write_file("alice:$6$s$h:1:2:3:4:100\n");
+    chmod(g_path, 0000);
+    CHECK(acc_init(g_path, 60000, NULL) == -1);
+    CHECK(acc_count() == 0);
+    CHECK(acc_register("Bob", "secret1", 1) == ACC_IO);
+    CHECK(acc_chpass(0, "secret1", "newpass1") != ACC_OK);
+    chmod(g_path, 0600);
+    CHECK(read_file(g_path, buf, sizeof buf) > 0);
+    CHECK(strcmp(buf, "alice:$6$s$h:1:2:3:4:100\n") == 0);
+    tmp_end();
+}
+
+static void test_file_mode(void)
+{
+    struct stat st;
+    tmp_begin();
+    acc_init(g_path, 60000, NULL);
+    CHECK(acc_register("Bob", "secret1", 1) == ACC_OK);
+    CHECK(stat(g_path, &st) == 0);
+    CHECK((st.st_mode & 0777) == 0600);
+    tmp_end();
+}
+
 static void test_top(void)
 {
     /* 12 tai khoan; hoa diem + hoa wins de thu quy tac sap */
@@ -306,6 +334,8 @@ int main(void)
     test_load_bad_lines();
     test_load_missing_file();
     test_save_io_error();
+    test_unreadable_file();
+    test_file_mode();
     test_top();
     printf("test_account: %d/%d %s\n", g_checks - g_fails, g_checks,
            g_fails ? "FAIL" : "PASS");

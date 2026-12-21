@@ -16,7 +16,10 @@ typedef struct {
 typedef enum { ACC_OK, ACC_BAD_USERNAME, ACC_BAD_PASSWORD, ACC_EXISTS,
                ACC_FAILED, ACC_LOCKED, ACC_WRONG_OLD, ACC_IO } AccResult;
 
-/* Nap file (khong co file -> 0, bang rong). Dong hong -> bo qua, dem vao *bad. */
+/* Nap file. Tra so tai khoan nap duoc; file khong ton tai (ENOENT) -> 0, bang rong.
+ * Loi mo file khac (EACCES...) -> -1, bang rong va moi lan ghi (register/chpass)
+ * tra ACC_IO de khong ghi de file; nguoi goi nen tu choi khoi dong.
+ * Dong hong -> bo qua, dem vao *bad. */
 int  acc_init(const char *path, long long lock_ms, int *bad);
 void acc_free(void);
 int  acc_valid_username(const char *u);   /* 1/0 */

@@ -3,6 +3,7 @@
 
 #include <crypt.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@ static int       g_n, g_cap;
 static char      g_path[256];
 static long long g_lock_ms;
 static struct crypt_data g_cd;      /* ~31 KB: static, khong dat tren stack */
+static int       g_locked;          /* file doc loi: cam ghi de */
 
 /* ---- kiem tra du lieu ---- */
 int acc_valid_username(const char *u)
@@ -82,10 +84,12 @@ static int save(void)
 {
     char tmp[sizeof g_path + 8];
     FILE *f;
-    int i, ok = 1;
+    int i, ok = 1, fd;
     snprintf(tmp, sizeof tmp, "%s.tmp", g_path);
-    f = fopen(tmp, "w");
-    if (!f) return -1;
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);   /* hash khong doc duoc boi nguoi khac */
+    if (fd < 0) return -1;
+    f = fdopen(fd, "w");
+    if (!f) { close(fd); unlink(tmp); return -1; }
     for (i = 0; i < g_n; i++) {
         const Account *a = &g_acc[i];
         if (fprintf(f, "%s:%s:%d:%d:%d:%d:%lld\n", a->name, a->hash, a->score,
@@ -162,8 +166,13 @@ int acc_init(const char *path, long long lock_ms, int *bad)
     snprintf(g_path, sizeof g_path, "%s", path);
     g_lock_ms = lock_ms;
     if (bad) *bad = 0;
+    g_locked = 0;
     f = fopen(g_path, "r");
-    if (!f) return 0;
+    if (!f) {
+        if (errno == ENOENT) return 0;
+        g_locked = 1;                   /* khong doc duoc: cam ghi de file */
+        return -1;
+    }
     for (;;) {
         c = getc(f);
         if (c == EOF && len == 0 && !too_long) break;
@@ -232,6 +241,7 @@ static int new_hash(const char *p, char *out, size_t cap)
 AccResult acc_register(const char *u, const char *p, long long now_unix)
 {
     Account a;
+    if (g_locked) return ACC_IO;
     if (!acc_valid_username(u)) return ACC_BAD_USERNAME;
     if (!acc_valid_password(p)) return ACC_BAD_PASSWORD;
     if (acc_find(u) >= 0) return ACC_EXISTS;
@@ -271,6 +281,7 @@ AccResult acc_chpass(int idx, const char *old_p, const char *new_p)
 {
     char old_hash[sizeof g_acc->hash], nh[sizeof g_acc->hash];
     Account *a;
+    if (g_locked) return ACC_IO;
     if (idx < 0 || idx >= g_n) return ACC_FAILED;
     a = &g_acc[idx];
     if (!check_password(a, old_p)) return ACC_WRONG_OLD;
