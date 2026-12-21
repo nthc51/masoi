@@ -7,20 +7,32 @@ BIN     = bin
 OBJ     = $(BIN)/obj
 
 COMMON_SRCS = common/protocol.c
+SERVER_SRCS = server/main.c server/net.c server/dispatch.c $(COMMON_SRCS)
 
-TEST_PROTOCOL_SRCS = tests/test_protocol.c $(COMMON_SRCS)
+TEST_PROTOCOL_SRCS  = tests/test_protocol.c $(COMMON_SRCS)
+TEST_NET_CLOSE_SRCS = tests/test_net_close.c server/net.c $(COMMON_SRCS)
+
+TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
 .PHONY: all server client test clean
 
-# Task 3/5 se them bin/server, bin/client vao day
-all: $(BIN)/test_protocol
+# Task 5 se them bin/client vao day
+all: $(BIN)/server $(TEST_BINS)
 
-server:
+server: $(BIN)/server
 client:
 
+$(BIN)/server: $(call objs,$(SERVER_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+
 $(BIN)/test_protocol: $(call objs,$(TEST_PROTOCOL_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+
+$(BIN)/test_net_close: $(call objs,$(TEST_NET_CLOSE_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
 
@@ -28,8 +40,10 @@ $(OBJ)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-test: $(BIN)/test_protocol
+test: $(BIN)/server $(TEST_BINS)
 	./$(BIN)/test_protocol
+	./$(BIN)/test_net_close
+	python3 tests/test_net.py $(BIN)/server
 
 clean:
 	rm -rf $(BIN)

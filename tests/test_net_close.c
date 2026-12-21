@@ -1,0 +1,178 @@
+/* Test server/net.c trong cung tien trinh: dong tre, dung lai slot,
+ * gioi han doc 64 KB / vong. Khong link dispatch.c. */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "../common/config.h"
+#include "../common/protocol.h"
+#include "../server/net.h"
+
+static int g_checks, g_fails;
+
+#define CHECK(cond) do { \
+        g_checks++; \
+        if (!(cond)) { g_fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+/* ---- handler ghi lai cac dong ---- */
+#define MAX_REC 16
+static char g_rec[MAX_REC][16];
+static int  g_nrec;          /* so dong da ghi (chi ghi MAX_REC dong dau) */
+static long g_nlines;        /* tong so dong nhan duoc */
+static int  g_last_cid = -1;
+static int  g_bye_cid = -1;
+static int  g_send_after_close = 0;
+
+static void on_line(int cid, char *line)
+{
+    g_nlines++;
+    g_last_cid = cid;
+    if (g_nrec < MAX_REC) {
+        snprintf(g_rec[g_nrec], sizeof g_rec[g_nrec], "%s", line);
+        g_nrec++;
+    }
+    if (strcmp(line, "BYE") == 0) {
+        g_bye_cid = cid;
+        net_close(cid);
+        g_send_after_close = net_send_line(cid, "X");
+    }
+}
+
+static void on_too_long(int cid)
+{
+    (void)cid;
+}
+
+static void rec_reset(void)
+{
+    g_nrec = 0;
+    g_nlines = 0;
+    g_last_cid = -1;
+}
+
+static int g_port;
+
+static int connect_client(void)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)g_port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+        perror("connect");
+        exit(2);
+    }
+    return fd;
+}
+
+static void rounds(int n)
+{
+    for (int i = 0; i < n; i++) net_poll_once(100);
+}
+
+/* ---- tests ---- */
+static void test_close_mid_batch(void)
+{
+    rec_reset();
+    int c = connect_client();
+    const char *msg = "PING\nBYE\nPING\nPING\n";
+    CHECK(send(c, msg, strlen(msg), 0) == (ssize_t)strlen(msg));
+    rounds(3);
+
+    CHECK(g_nrec == 2);
+    CHECK(g_nrec >= 1 && strcmp(g_rec[0], "PING") == 0);
+    CHECK(g_nrec >= 2 && strcmp(g_rec[1], "BYE") == 0);
+    CHECK(g_bye_cid >= 0);
+    CHECK(g_send_after_close == -1);
+    CHECK(net_is_open(g_bye_cid) == 0);
+    CHECK(net_peer(g_bye_cid) == NULL);
+    CHECK(net_send_line(g_bye_cid, "Y") == -1);
+
+    char b[16];
+    CHECK(recv(c, b, sizeof b, 0) == 0);   /* EOF, khong co du lieu */
+    close(c);
+}
+
+static void test_slot_reuse(void)
+{
+    rec_reset();
+    int c = connect_client();
+    CHECK(send(c, "PING\n", 5, 0) == 5);
+    rounds(3);
+    CHECK(g_nrec == 1 && strcmp(g_rec[0], "PING") == 0);
+    CHECK(g_last_cid >= 0);
+    CHECK(g_last_cid >= 0 && net_peer(g_last_cid) != NULL);
+    CHECK(g_last_cid >= 0 && net_is_open(g_last_cid) == 1);
+    close(c);
+    rounds(2);   /* server thay EOF va don slot */
+    CHECK(g_last_cid >= 0 && net_peer(g_last_cid) == NULL);
+}
+
+#define BUDGET_TOTAL 200000
+/* gui tiep phan con lai, khong chan; tra ve tong da gui */
+static size_t pump(int fd, const char *data, size_t sent)
+{
+    while (sent < BUDGET_TOTAL) {
+        ssize_t r = send(fd, data + sent, BUDGET_TOTAL - sent, 0);
+        if (r > 0) { sent += (size_t)r; continue; }
+        if (r < 0 && errno == EINTR) continue;
+        break;   /* EAGAIN: bo dem day, gui tiep o vong sau */
+    }
+    return sent;
+}
+
+static void test_read_budget(void)
+{
+    char *data = malloc(BUDGET_TOTAL);
+    for (size_t i = 0; i < BUDGET_TOTAL; i += 5) memcpy(data + i, "PING\n", 5);
+
+    int c = connect_client();
+    rounds(1);                                   /* accept */
+    rec_reset();
+    fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK);
+    size_t sent = pump(c, data, 0);
+    CHECK(sent >= READ_BUDGET);
+
+    net_poll_once(100);
+    CHECK(g_nlines == READ_BUDGET / 5);
+    if (g_nlines != READ_BUDGET / 5)
+        printf("  round 1: %ld lines (sent %zu)\n", g_nlines, sent);
+
+    for (int i = 0; i < 200 && g_nlines < BUDGET_TOTAL / 5; i++) {
+        sent = pump(c, data, sent);
+        net_poll_once(100);
+    }
+    CHECK(sent == BUDGET_TOTAL);
+    CHECK(g_nlines == BUDGET_TOTAL / 5);
+    close(c);
+    rounds(2);
+    free(data);
+}
+
+int main(void)
+{
+    int lfd = net_listen(0);
+    if (lfd < 0) { perror("net_listen"); return 2; }
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    if (getsockname(lfd, (struct sockaddr *)&a, &al) < 0) { perror("getsockname"); return 2; }
+    g_port = ntohs(a.sin_port);
+    net_init(lfd, on_line, on_too_long);
+
+    test_close_mid_batch();
+    test_slot_reuse();
+    test_read_budget();
+
+    net_shutdown();
+    printf("test_net_close: %d/%d PASS\n", g_checks - g_fails, g_checks);
+    return g_fails ? 1 : 0;
+}

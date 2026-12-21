@@ -1,0 +1,280 @@
+/* Vong poll 1 luong: accept, doc (toi da READ_BUDGET / ket noi / vong),
+ * ghi khi POLLOUT, dong tre o cuoi vong. */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "../common/config.h"
+#include "../common/protocol.h"
+#include "net.h"
+
+typedef struct {
+    int     fd;          /* -1 = slot trong */
+    int     closing;     /* da danh dau dong, cho cuoi vong */
+    char    peer[48];
+    LineBuf in;
+    char   *out;
+    size_t  out_len, out_cap;
+} Conn;
+
+static Conn            g_conns[MAX_CLIENTS];
+static int             g_listen_fd = -1;
+static net_line_fn     g_on_line;
+static net_toolong_fn  g_on_too_long;
+
+static int valid_cid(int cid) { return cid >= 0 && cid < MAX_CLIENTS; }
+
+static void slot_reset(Conn *c)
+{
+    c->fd = -1;
+    c->closing = 0;
+    c->peer[0] = '\0';
+    lb_init(&c->in);
+    c->out = NULL;
+    c->out_len = c->out_cap = 0;
+}
+
+static int set_nonblock(int fd)
+{
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0) return -1;
+    return fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+}
+
+int net_listen(int port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) < 0 ||
+        bind(fd, (struct sockaddr *)&a, sizeof a) < 0 ||
+        listen(fd, SOMAXCONN) < 0 || set_nonblock(fd) < 0) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    return fd;
+}
+
+void net_init(int listen_fd, net_line_fn on_line, net_toolong_fn on_too_long)
+{
+    g_listen_fd = listen_fd;
+    g_on_line = on_line;
+    g_on_too_long = on_too_long;
+    for (int i = 0; i < MAX_CLIENTS; i++) slot_reset(&g_conns[i]);
+}
+
+/* ---- hang doi ra ---- */
+static int outq_reserve(Conn *c, size_t extra)
+{
+    size_t need = c->out_len + extra;
+    if (need <= c->out_cap) return 0;
+    size_t cap = c->out_cap ? c->out_cap : 1024;
+    while (cap < need) cap *= 2;
+    char *p = realloc(c->out, cap);
+    if (p == NULL) return -1;
+    c->out = p;
+    c->out_cap = cap;
+    return 0;
+}
+
+int net_send_line(int cid, const char *line)
+{
+    if (!net_is_open(cid) || line == NULL) return -1;
+    Conn *c = &g_conns[cid];
+    size_t len = strlen(line);
+    if (outq_reserve(c, len + 1) < 0) return -1;
+    memcpy(c->out + c->out_len, line, len);
+    c->out[c->out_len + len] = '\n';
+    c->out_len += len + 1;
+    return 0;
+}
+
+int net_sendf(int cid, const char *fmt, ...)
+{
+    if (!net_is_open(cid) || fmt == NULL) return -1;
+    Conn *c = &g_conns[cid];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    /* +2: '\n' va '\0' cua vsnprintf */
+    if (n < 0 || outq_reserve(c, (size_t)n + 2) < 0) return -1;
+    va_start(ap, fmt);
+    vsnprintf(c->out + c->out_len, (size_t)n + 1, fmt, ap);
+    va_end(ap);
+    c->out[c->out_len + (size_t)n] = '\n';
+    c->out_len += (size_t)n + 1;
+    return 0;
+}
+
+void net_close(int cid)
+{
+    if (valid_cid(cid) && g_conns[cid].fd >= 0) g_conns[cid].closing = 1;
+}
+
+int net_is_open(int cid)
+{
+    return valid_cid(cid) && g_conns[cid].fd >= 0 && !g_conns[cid].closing;
+}
+
+const char *net_peer(int cid)
+{
+    if (!valid_cid(cid) || g_conns[cid].fd < 0) return NULL;
+    return g_conns[cid].peer;
+}
+
+/* ---- cac buoc cua 1 vong poll ---- */
+static int free_slot(void)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++)
+        if (g_conns[i].fd < 0) return i;
+    return -1;
+}
+
+static void accept_all(void)
+{
+    for (;;) {
+        struct sockaddr_in a;
+        socklen_t al = sizeof a;
+        int fd = accept(g_listen_fd, (struct sockaddr *)&a, &al);
+        if (fd < 0) {
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            return;   /* EAGAIN hoac loi khac (EMFILE...): thu lai vong sau */
+        }
+        int cid = free_slot();
+        if (cid < 0 || set_nonblock(fd) < 0) {
+            close(fd);   /* TODO buoc 1 task 4: tra SERVER_FULL */
+            continue;
+        }
+        Conn *c = &g_conns[cid];
+        slot_reset(c);
+        c->fd = fd;
+        char ip[INET_ADDRSTRLEN] = "?";
+        inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
+        snprintf(c->peer, sizeof c->peer, "%s:%u", ip, (unsigned)ntohs(a.sin_port));
+    }
+}
+
+/* Callback cua lb_feed; ctx tro toi cid. Tra 1 de dung khi ket noi da dong. */
+static int feed_cb(void *ctx, char *line, int too_long)
+{
+    int cid = *(int *)ctx;
+    if (too_long) {
+        if (g_on_too_long) g_on_too_long(cid);
+    } else if (g_on_line) {
+        g_on_line(cid, line);
+    }
+    return g_conns[cid].closing ? 1 : 0;
+}
+
+static void handle_read(int cid)
+{
+    Conn *c = &g_conns[cid];
+    char buf[16384];
+    size_t total = 0;
+    while (total < READ_BUDGET && !c->closing) {
+        size_t want = READ_BUDGET - total;
+        if (want > sizeof buf) want = sizeof buf;
+        ssize_t r = recv(c->fd, buf, want, 0);
+        if (r > 0) {
+            total += (size_t)r;
+            lb_feed(&c->in, buf, (size_t)r, feed_cb, &cid);
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        net_close(cid);   /* r == 0 (EOF) hoac loi recv */
+        return;
+    }
+}
+
+static void handle_write(int cid)
+{
+    Conn *c = &g_conns[cid];
+    size_t done = 0;
+    while (done < c->out_len) {
+        ssize_t r = send(c->fd, c->out + done, c->out_len - done, MSG_NOSIGNAL);
+        if (r > 0) { done += (size_t)r; continue; }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        net_close(cid);
+        break;
+    }
+    if (done > 0) {
+        memmove(c->out, c->out + done, c->out_len - done);
+        c->out_len -= done;
+    }
+}
+
+static void reap_closed(void)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        Conn *c = &g_conns[i];
+        if (c->fd >= 0 && c->closing) {
+            close(c->fd);
+            free(c->out);
+            slot_reset(c);
+        }
+    }
+}
+
+int net_poll_once(int timeout_ms)
+{
+    static struct pollfd pfd[MAX_CLIENTS + 1];
+    static int pcid[MAX_CLIENTS + 1];
+    int n = 0;
+    pfd[n].fd = g_listen_fd;
+    pfd[n].events = POLLIN;
+    pcid[n++] = -1;
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        Conn *c = &g_conns[i];
+        if (c->fd < 0 || c->closing) continue;
+        pfd[n].fd = c->fd;
+        pfd[n].events = (short)(POLLIN | (c->out_len > 0 ? POLLOUT : 0));
+        pcid[n++] = i;
+    }
+
+    int r = poll(pfd, (nfds_t)n, timeout_ms);
+    if (r < 0) {
+        reap_closed();
+        return errno == EINTR ? 0 : -1;
+    }
+
+    if (pfd[0].revents & POLLIN) accept_all();
+    for (int k = 1; k < n; k++) {
+        int cid = pcid[k];
+        short ev = pfd[k].revents;
+        if (ev & POLLIN) handle_read(cid);
+        else if (ev & (POLLERR | POLLHUP | POLLNVAL)) net_close(cid);
+        if ((ev & POLLOUT) && !g_conns[cid].closing) handle_write(cid);
+    }
+    reap_closed();
+    return r;
+}
+
+void net_shutdown(void)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        Conn *c = &g_conns[i];
+        if (c->fd >= 0) close(c->fd);
+        free(c->out);
+        slot_reset(c);
+    }
+    if (g_listen_fd >= 0) close(g_listen_fd);
+    g_listen_fd = -1;
+}

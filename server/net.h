@@ -1,0 +1,20 @@
+/* Quan ly ket noi: 1 luong, poll(), socket non-blocking.
+ * Moi ket noi co bo dem vao (LineBuf) va hang doi ra rieng.
+ * net_close chi danh dau; fd duoc close() o cuoi vong poll. */
+#ifndef WW_NET_H
+#define WW_NET_H
+
+typedef void (*net_line_fn)(int cid, char *line);   /* cid = chi so ket noi 0..MAX_CLIENTS-1 */
+typedef void (*net_toolong_fn)(int cid);
+
+int  net_listen(int port);                  /* socket non-blocking, SO_REUSEADDR; -1 neu loi */
+void net_init(int listen_fd, net_line_fn on_line, net_toolong_fn on_too_long);
+int  net_poll_once(int timeout_ms);         /* 1 vong poll; -1 neu poll loi (khong phai EINTR) */
+int  net_send_line(int cid, const char *line);  /* them line + "\n"; -1 neu cid dang dong/da dong */
+int  net_sendf(int cid, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void net_close(int cid);                    /* chi danh dau; close() o cuoi vong poll */
+int  net_is_open(int cid);                  /* 1 neu slot dang dung va chua bi danh dau dong */
+const char *net_peer(int cid);              /* "ip:port"; NULL neu slot trong */
+void net_shutdown(void);                    /* dong het fd, giai phong bo dem */
+
+#endif
