@@ -167,6 +167,18 @@ def t_roleset(srv):
     a.close()
 
 
+def t_roleset_owner_first(srv):
+    a, b, e = room_of(srv, "ann"), login(srv, "bob"), login(srv, "eve")
+    join(a, b, "bob")
+    err(cmd(b, "ROLESET|seer|maybe"), "ROLESET", "NOT_OWNER")
+    n = count_log(srv, r"\[bob\] ACCESS_DENIED")
+    expect(n == 1, "ACCESS_DENIED cua bob = %d" % n)
+    err(cmd(e, "ROLESET|seer|maybe"), "ROLESET", "NOT_IN_ROOM")
+    err(cmd(a, "ROLESET|seer|maybe"), "ROLESET", "BAD_VALUE")
+    for x in (a, b, e):
+        x.close()
+
+
 def t_not_in_room(srv):
     b = login(srv, "bob")
     err(cmd(b, "ROLESET|seer|off"), "ROLESET", "NOT_IN_ROOM")
@@ -402,7 +414,7 @@ def t_full_room(srv):
         x.close()
 
 
-TESTS = [t_create_list_info, t_two_rooms_list, t_cleanup_log_has_peer, t_leave_and_delete, t_roleset, t_not_in_room,
+TESTS = [t_create_list_info, t_two_rooms_list, t_cleanup_log_has_peer, t_leave_and_delete, t_roleset, t_roleset_owner_first, t_not_in_room,
          t_disconnect_leaves_room, t_logout_leaves_room, t_takeover_keeps_room, t_room_log,
          t_join_accept, t_join_bad_id, t_join_reject_cancel, t_access_denied, t_invite,
          t_invite_cancels_request, t_invite_owner_first, t_kick, t_owner_disconnect, t_expire, t_full_room]

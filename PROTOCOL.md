@@ -193,7 +193,7 @@ Sự kiện phòng ở mục 4.4.
 |---|---|---|
 | `ROOM_CREATE\|name` | `OK\|ROOM_CREATE\|<id>\|<tên đã chuẩn hoá>`; người tạo là chủ phòng | `ALREADY_IN_ROOM`, `BAD_ROOM_NAME`, `INTERNAL` |
 | `ROOM_LIST` | nhiều dòng, xem dưới | |
-| `ROOM_INFO` | `OK\|ROOM_INFO\|<id>\|<tên>\|<chủ>\|<WAITING/PLAYING>\|<n>/12\|<u1,u2,...>\|<vai bật>` | `NOT_IN_ROOM` |
+| `ROOM_INFO` | `OK\|ROOM_INFO\|<id>\|<tên>\|<chủ>\|<WAITING/PLAYING>\|<n>/12\|<u1,u2,...>\|<vai bật>` (các vai bật cách nhau dấu phẩy; đúng ký tự `-` nếu tắt hết) | `NOT_IN_ROOM` |
 | `ROOM_LEAVE` | `OK\|ROOM_LEAVE` | `NOT_IN_ROOM` |
 | `JOIN_REQ\|roomId` | `OK\|JOIN_REQ\|<id>`; chủ phòng nhận `EVT\|JOIN_REQ\|u` | `ALREADY_IN_ROOM`, `REQUEST_PENDING`, `NO_SUCH_ROOM`, `ROOM_PLAYING`, `ROOM_FULL`, `INTERNAL` |
 | `JOIN_CANCEL` | `OK\|JOIN_CANCEL` | `NO_REQUEST` |
@@ -226,7 +226,7 @@ Không có phòng nào: đúng một dòng `OK|ROOM_LIST|0/0`. Client gom đủ 
 | Sự kiện | Người nhận | Khi nào |
 |---|---|---|
 | `EVT\|JOIN_REQ\|<u>` (`EV_JOIN_REQ`) | chủ phòng | `u` xin vào phòng; gửi lại khi đổi chủ hoặc chủ đăng nhập lại nơi khác |
-| `EVT\|JOIN_REQ_END\|<u>\|<lý do>` (`EV_JOIN_REQ_END`) | chủ phòng | yêu cầu của `u` kết thúc không phải do chủ xử lý: `CANCELLED` (u tự huỷ, hoặc u vào phòng khác), `EXPIRED` |
+| `EVT\|JOIN_REQ_END\|<u>\|<lý do>` (`EV_JOIN_REQ_END`) | chủ phòng | yêu cầu của `u` kết thúc không phải do chủ xử lý: `CANCELLED` (u tự huỷ, u vào phòng khác, hoặc u mất kết nối/`LOGOUT`), `EXPIRED` |
 | `EVT\|JOIN_RESULT\|<roomId>\|<lý do>` (`EV_JOIN_RESULT`) | người xin vào | `REJECTED`, `EXPIRED`, `CANCELLED` (phòng bị xoá). Khi được chấp nhận, người xin **không** nhận `JOIN_RESULT` mà nhận `EVT\|ROOM_INFO` |
 | `EVT\|INVITED\|<roomId>\|<tên phòng>\|<chủ>` (`EV_INVITED`) | người được mời | có lời mời mới (hoặc gửi lại khi đăng nhập lại) |
 | `EVT\|INVITE_END\|<roomId>\|<lý do>` (`EV_INVITE_END`) | người được mời | lời mời mất hiệu lực: `EXPIRED`, `CANCELLED` (phòng bị xoá, hoặc người đó vào phòng khác) |

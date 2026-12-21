@@ -149,6 +149,11 @@ void cmd_roleset(int cid, char **f, int nf)
 {
     (void)nf;
     int on;
+    RoomErr oe = room_owner_check(session_user(cid), cmd_name(CMD_ROLESET));
+    if (oe != RM_OK) {   /* chu phong truoc, roi moi xet gia tri */
+        send_room_err(cid, CMD_ROLESET, oe);
+        return;
+    }
     if (strcasecmp(f[2], VAL_ON) == 0) on = 1;
     else if (strcasecmp(f[2], VAL_OFF) == 0) on = 0;
     else {
