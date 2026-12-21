@@ -184,7 +184,7 @@ Sự kiện phòng ở mục 4.4.
 - **Thứ tự sự kiện và `OK`:** sự kiện phòng được giao ngay trong lúc xử lý lệnh, nên có thể đến **trước** dòng `OK` của chính lệnh đó (ví dụ `EVT|ROOM_INFO` tới trước `OK|JOIN_ACCEPT`). Client **không được** giả định `OK` luôn đến đầu tiên.
 
 **Thứ tự kiểm tra**
-- Lệnh của chủ phòng (`JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `KICK`, `ROLESET`): `NOT_IN_ROOM` → `NOT_OWNER` (ghi log `ACCESS_DENIED`) → `ROOM_PLAYING` → kiểm tra đối tượng. Riêng `INVITE`: sau đó `USER_OFFLINE`, rồi các kiểm tra phòng.
+- Lệnh của chủ phòng (`JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `KICK`, `ROLESET`): `NOT_IN_ROOM` (ghi log `ACCESS_DENIED`) → `NOT_OWNER` (ghi log `ACCESS_DENIED`) → `ROOM_PLAYING` → kiểm tra đối tượng. Riêng `INVITE`: sau đó `USER_OFFLINE`, rồi các kiểm tra phòng.
 - `JOIN_REQ`: `ALREADY_IN_ROOM` → `REQUEST_PENDING` → `NO_SUCH_ROOM` → `ROOM_PLAYING` → `ROOM_FULL`.
 
 **Lệnh** (`<u>` trong phản hồi là tên gốc của tài khoản nếu đang online, nếu không thì đúng chuỗi đã gửi)
@@ -267,13 +267,13 @@ Giá trị lý do/kết quả (`RS_*`): `LEFT`, `KICKED`, `DISCONNECTED`, `CANCE
 | `LOGIN`, `LOGIN_FAIL`, `LOGIN_LOCKED` | đăng nhập; trường hợp `ALREADY_LOGGED_IN` ghi là `LOGIN_FAIL ALREADY_LOGGED_IN <u>` |
 | `LOGOUT`, `CHPASS`, `CHPASS_FAIL` | đăng xuất, đổi mật khẩu |
 | `KICK_OLD_SESSION` | phiên cũ bị đá vì đăng nhập nơi khác |
-| `ACCESS_DENIED` | lệnh bị từ chối vì chưa đăng nhập, hoặc lệnh chủ phòng do người không phải chủ gửi (`<CMD> khong phai chu phong`) |
+| `ACCESS_DENIED` | lệnh bị từ chối vì chưa đăng nhập, hoặc lệnh chủ phòng do người không phải chủ gửi (`<CMD> khong phai chu phong`) hoặc do người không ở phòng nào gửi (`<CMD> khong o phong nao`) |
 | `ROOM_CREATE`, `ROOM_DELETE` | tạo phòng (`id= name=`); phòng bị xoá khi hết người (`id=`) |
 | `ROOM_JOIN`, `ROOM_LEAVE` | thành viên vào phòng (`id=`); ra khỏi phòng (`id= reason=LEFT/KICKED/DISCONNECTED`) |
 | `ROOM_OWNER` | chuyển chủ phòng (`id= new=`) |
 | `ROLESET` | đổi bộ vai (`id= <VAI>=ON/OFF`) |
 | `JOIN_REQ`, `JOIN_CANCEL`, `JOIN_ACCEPT`, `JOIN_REJECT`, `JOIN_EXPIRE` | xin vào, huỷ, chấp nhận, từ chối, hết hạn (`id=`, và `target=` với chấp nhận/từ chối) |
-| `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `INVITE_EXPIRE` | mời, nhận, từ chối, hết hạn lời mời |
+| `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `INVITE_EXPIRE`, `INVITE_CANCEL` | mời, nhận, từ chối, hết hạn lời mời; `INVITE_CANCEL` (`id= target= reason=CANCELLED`) khi lời mời bị huỷ do người được mời vào phòng khác hoặc phòng đầy/đang chơi (`JOIN_CANCEL` cũng ghi khi yêu cầu bị huỷ kiểu này) |
 | `KICK` | chủ phòng đuổi thành viên (`id= target=`) |
 
 ## 7. Client terminal (`./bin/client [host] [port]`)

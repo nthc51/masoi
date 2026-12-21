@@ -127,6 +127,21 @@ static void test_leave_not_in_room(void)
     room_free();
 }
 
+static void test_not_in_room_denied(void)
+{
+    begin();
+    CHECK(room_kick("Zed", "x") == RM_NOT_IN_ROOM);
+    CHECK(has_log("ACCESS_DENIED KICK"));
+    CHECK(room_set_role("Zed", "seer", 0) == RM_NOT_IN_ROOM);
+    CHECK(has_log("ACCESS_DENIED ROLESET"));
+    CHECK(room_leave("Zed") == RM_NOT_IN_ROOM);
+    int n = g_nlg;
+    CHECK(room_owner_check("Zed", "INVITE") == RM_NOT_IN_ROOM);
+    CHECK(g_nlg == n + 1 && has_log("ACCESS_DENIED KICK"));
+    CHECK(strncmp(g_lg[n].text, "ACCESS_DENIED INVITE", 20) == 0);
+    room_free();
+}
+
 static void test_roleset(void)
 {
     int id = 0;
@@ -291,6 +306,22 @@ static void test_accept_full_keeps_request(void)
     room_free();
 }
 
+static void test_invite_full_dropped_log(void)
+{
+    int id;
+    begin();
+    room_create("Ann", "R", &id);
+    fill(1, "Ann", 1, 10);
+    CHECK(room_invite("Ann", "W", 0) == RM_OK);
+    CHECK(room_join_req("X", 1, 0) == RM_OK);
+    CHECK(room_join_req("Y", 1, 0) == RM_OK);
+    CHECK(room_join_accept("Ann", "X") == RM_OK);
+    CHECK(room_join_accept("Ann", "Y") == RM_OK);   /* 12 */
+    CHECK(room_invite_accept("W", 1) == RM_FULL);
+    CHECK(has_log("INVITE_CANCEL id=1 target=W reason=CANCELLED"));
+    room_free();
+}
+
 static void test_owner_transfer(void)
 {
     int id;
@@ -391,6 +422,8 @@ static void test_one_room_paths(void)
     CHECK(has_ev("A", "EVT|INVITE_END|3|CANCELLED"));
     CHECK(!has_ev("A", "EVT|INVITE_END|2|CANCELLED"));
     CHECK(has_ev("O2", "EVT|INVITE_RESULT|A|ACCEPTED"));
+    CHECK(has_log("JOIN_CANCEL id=1 target=A reason=CANCELLED"));
+    CHECK(has_log("INVITE_CANCEL id=3 target=A reason=CANCELLED"));
     CHECK(room_join_accept("O1", "A") == RM_NO_REQUEST);
     CHECK(room_invite_accept("A", 3) == RM_NO_INVITE);
     CHECK(room_of("A") == 2);
@@ -660,12 +693,14 @@ int main(void)
     test_room_name();
     test_last_leave_deletes();
     test_leave_not_in_room();
+    test_not_in_room_denied();
     test_roleset();
     test_list_order();
     test_err_codes();
     test_join_flow();
     test_join_errors();
     test_accept_full_keeps_request();
+    test_invite_full_dropped_log();
     test_owner_transfer();
     test_delete_cascade();
     test_invite_flow();

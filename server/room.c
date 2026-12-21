@@ -293,10 +293,16 @@ static void drop_invite(int i, const char *to_inv, const char *to_owner)
 static void cancel_user_pending(const char *user, int tell_user)
 {
     int i = find_req(user);
-    if (i >= 0) drop_request(i, NULL, RS_CANCELLED);
+    if (i >= 0) {
+        rlogf(user, "JOIN_CANCEL", "id=%d target=%s reason=%s", g_req[i].room, user, RS_CANCELLED);
+        drop_request(i, NULL, RS_CANCELLED);
+    }
     for (int j = g_ninv - 1; j >= 0; j--)
-        if (strcasecmp(g_inv[j].user, user) == 0)
+        if (strcasecmp(g_inv[j].user, user) == 0) {
+            rlogf(user, "INVITE_CANCEL", "id=%d target=%s reason=%s", g_inv[j].room, user,
+                  RS_CANCELLED);
             drop_invite(j, tell_user ? RS_CANCELLED : NULL, RS_CANCELLED);
+        }
 }
 
 /* Yeu cau cua phong, theo thu tu tao, gui cho `to` (chu phong). */
@@ -435,7 +441,10 @@ static RoomErr impl_leave(const char *user)
 static RoomErr owner_check(const char *user, const char *cmd, Room **out)
 {
     Room *r = find_room_of(user);
-    if (r == NULL) return RM_NOT_IN_ROOM;
+    if (r == NULL) {
+        if (user) rlogf(user, "ACCESS_DENIED", "%s khong o phong nao", cmd);
+        return RM_NOT_IN_ROOM;
+    }
     if (strcasecmp(r->members[0], user) != 0) {
         rlogf(user, "ACCESS_DENIED", "%s khong phai chu phong", cmd);
         return RM_NOT_OWNER;
@@ -572,6 +581,7 @@ static RoomErr impl_invite_accept(const char *user, int id)
     Room *r = find_room(id);
     RoomErr e = r ? can_enter(r, who) : RM_NO_INVITE;
     if (e != RM_OK) {                          /* day / dang choi: loi moi bi xoa */
+        rlogf(who, "INVITE_CANCEL", "id=%d target=%s reason=%s", id, who, RS_CANCELLED);
         drop_invite(i, NULL, RS_CANCELLED);
         return e;
     }

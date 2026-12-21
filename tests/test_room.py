@@ -186,6 +186,21 @@ def t_not_in_room(srv):
     b.close()
 
 
+def t_not_in_room_logged(srv):
+    z = login(srv, "cid")
+    base = count_log(srv, r"\[cid\] ACCESS_DENIED")
+    for c, name in (("KICK|x", "KICK"), ("JOIN_ACCEPT|x", "JOIN_ACCEPT"),
+                    ("INVITE|x", "INVITE"), ("ROLESET|seer|off", "ROLESET")):
+        err(cmd(z, c), name, "NOT_IN_ROOM")
+    n = count_log(srv, r"\[cid\] ACCESS_DENIED")
+    expect(n == base + 4, "ACCESS_DENIED cua cid = %d (base %d)" % (n, base))
+    err(cmd(z, "ROOM_LEAVE"), "ROOM_LEAVE", "NOT_IN_ROOM")
+    err(cmd(z, "ROOM_INFO"), "ROOM_INFO", "NOT_IN_ROOM")
+    n2 = count_log(srv, r"\[cid\] ACCESS_DENIED")
+    expect(n2 == n, "ROOM_LEAVE/INFO bi log: %d" % n2)
+    z.close()
+
+
 def t_disconnect_leaves_room(srv):
     a, b = login(srv, "ann"), login(srv, "bob")
     cmd(a, "ROOM_CREATE|P")
@@ -414,7 +429,7 @@ def t_full_room(srv):
         x.close()
 
 
-TESTS = [t_create_list_info, t_two_rooms_list, t_cleanup_log_has_peer, t_leave_and_delete, t_roleset, t_roleset_owner_first, t_not_in_room,
+TESTS = [t_create_list_info, t_two_rooms_list, t_cleanup_log_has_peer, t_leave_and_delete, t_roleset, t_roleset_owner_first, t_not_in_room, t_not_in_room_logged,
          t_disconnect_leaves_room, t_logout_leaves_room, t_takeover_keeps_room, t_room_log,
          t_join_accept, t_join_bad_id, t_join_reject_cancel, t_access_denied, t_invite,
          t_invite_cancels_request, t_invite_owner_first, t_kick, t_owner_disconnect, t_expire, t_full_room]
