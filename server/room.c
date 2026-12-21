@@ -730,6 +730,8 @@ RoomErr room_invite_reject(const char *u, int id)
 { RoomErr e = impl_invite_reject(u, id); drain(); return e; }
 RoomErr room_kick(const char *o, const char *t)
 { RoomErr e = impl_kick(o, t); drain(); return e; }
+RoomErr room_owner_check(const char *user, const char *cmd)
+{ Room *r = NULL; RoomErr e = owner_check(user, cmd, &r); drain(); return e; }
 void room_user_gone(const char *u) { impl_user_gone(u); drain(); }
 void room_resend(const char *u)    { impl_resend(u); drain(); }
 void room_expire(long long now)    { impl_expire(now); drain(); }

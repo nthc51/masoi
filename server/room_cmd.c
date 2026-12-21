@@ -204,6 +204,13 @@ static void owner_target_cmd(int cid, CmdId cmd, const char *typed, int need_onl
                              RoomErr (*fn)(const char *owner, const char *target))
 {
     char name[USERNAME_MAX + 1];
+    if (need_online) {   /* kiem tra chu phong truoc khi xet nguoi nhan */
+        RoomErr oe = room_owner_check(session_user(cid), cmd_name(cmd));
+        if (oe != RM_OK) {
+            send_room_err(cid, cmd, oe);
+            return;
+        }
+    }
     int tcid = session_find(typed);
     if (tcid < 0 && need_online) {
         net_sendf(cid, "ERR|%s|%s|Nguoi nay khong online", cmd_name(cmd), E_USER_OFFLINE);

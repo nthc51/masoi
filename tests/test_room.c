@@ -262,6 +262,8 @@ static void test_join_errors(void)
     CHECK(room_join_accept(NULL, "Zed") == RM_NOT_IN_ROOM);
     CHECK(room_invite("Ann", NULL, 0) == RM_BAD_TARGET);
     CHECK(room_kick("Ann", NULL) == RM_BAD_TARGET);
+    CHECK(room_owner_check("Ann", "INVITE") == RM_OK);
+    CHECK(room_owner_check("zed", "INVITE") == RM_NOT_IN_ROOM);
     CHECK(room_join_cancel(NULL) == RM_NO_REQUEST);
     CHECK(room_invite_accept(NULL, 1) == RM_NO_INVITE);
     room_user_gone(NULL);

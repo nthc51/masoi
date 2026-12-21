@@ -56,6 +56,8 @@ RoomErr room_invite(const char *owner, const char *target, long long now);
 RoomErr room_invite_accept(const char *user, int id);
 RoomErr room_invite_reject(const char *user, int id);
 RoomErr room_kick(const char *owner, const char *target);
+/* Kiem tra user la chu phong WAITING (NOT_IN_ROOM/NOT_OWNER+ACCESS_DENIED/ROOM_PLAYING); cmd chi de log. */
+RoomErr room_owner_check(const char *user, const char *cmd);
 
 /* LOGOUT / mat ket noi: roi phong (DISCONNECTED), huy yeu cau va loi moi cua user. */
 void room_user_gone(const char *user);
