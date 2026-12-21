@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -67,6 +68,13 @@ static const char *err_text(RoomErr e)
     case RM_NOT_OWNER:       return "Chi chu phong moi lam duoc";
     case RM_BAD_NAME:        return "Ten phong 1-32 byte, khong co '|' hay ky tu dieu khien";
     case RM_BAD_ROLE:        return "Vai khong hop le";
+    case RM_REQ_PENDING:     return "Ban dang co yeu cau xin vao dang cho";
+    case RM_NO_REQUEST:      return "Khong co yeu cau xin vao nay";
+    case RM_NO_INVITE:       return "Khong co loi moi nay";
+    case RM_ALREADY_INVITED: return "Da moi nguoi nay roi";
+    case RM_TARGET_IN_ROOM:  return "Nguoi nay dang o phong khac";
+    case RM_NOT_MEMBER:      return "Nguoi nay khong o trong phong";
+    case RM_BAD_TARGET:      return "Doi tuong khong hop le";
     default:                 return "Loi phong";
     }
 }
@@ -155,6 +163,113 @@ void cmd_roleset(int cid, char **f, int nf)
     int ro = proto_find_role(f[1]);   /* room_set_role da xac nhan vai hop le */
     net_sendf(cid, "OK|%s|%s|%s", cmd_name(CMD_ROLESET), proto_role_name((SpecialRole)ro),
               on ? VAL_ON : VAL_OFF);
+}
+
+/* id phong: toan truong la so nguyen thap phan 1..INT_MAX; khong hop le -> 0 */
+static int parse_room_id(const char *s)
+{
+    if (s[0] < '0' || s[0] > '9') return 0;   /* chan dau, khoang trang */
+    char *end = NULL;
+    long v = strtol(s, &end, 10);
+    if (*end != '\0' || v < 1 || v > INT_MAX) return 0;
+    return (int)v;
+}
+
+void cmd_join_req(int cid, char **f, int nf)
+{
+    (void)nf;
+    int id = parse_room_id(f[1]);
+    RoomErr e = id == 0 ? RM_NO_SUCH_ROOM : room_join_req(session_user(cid), id, util_now_ms());
+    if (e != RM_OK) {
+        send_room_err(cid, CMD_JOIN_REQ, e);
+        return;
+    }
+    net_sendf(cid, "OK|%s|%d", cmd_name(CMD_JOIN_REQ), id);
+}
+
+void cmd_join_cancel(int cid, char **f, int nf)
+{
+    (void)f;
+    (void)nf;
+    RoomErr e = room_join_cancel(session_user(cid));
+    if (e != RM_OK) {
+        send_room_err(cid, CMD_JOIN_CANCEL, e);
+        return;
+    }
+    net_sendf(cid, "OK|%s", cmd_name(CMD_JOIN_CANCEL));
+}
+
+/* lenh chu phong len mot ten user; ten tra ve la ten goc cua tai khoan (neu dang online) */
+static void owner_target_cmd(int cid, CmdId cmd, const char *typed, int need_online,
+                             RoomErr (*fn)(const char *owner, const char *target))
+{
+    char name[USERNAME_MAX + 1];
+    int tcid = session_find(typed);
+    if (tcid < 0 && need_online) {
+        net_sendf(cid, "ERR|%s|%s|Nguoi nay khong online", cmd_name(cmd), E_USER_OFFLINE);
+        return;
+    }
+    snprintf(name, sizeof name, "%s", tcid >= 0 ? session_user(tcid) : typed);
+    RoomErr e = fn(session_user(cid), name);
+    if (e != RM_OK) {
+        send_room_err(cid, cmd, e);
+        return;
+    }
+    net_sendf(cid, "OK|%s|%s", cmd_name(cmd), name);
+}
+
+static RoomErr invite_now(const char *owner, const char *target)
+{
+    return room_invite(owner, target, util_now_ms());
+}
+
+void cmd_join_accept(int cid, char **f, int nf)
+{
+    (void)nf;
+    owner_target_cmd(cid, CMD_JOIN_ACCEPT, f[1], 0, room_join_accept);
+}
+
+void cmd_join_reject(int cid, char **f, int nf)
+{
+    (void)nf;
+    owner_target_cmd(cid, CMD_JOIN_REJECT, f[1], 0, room_join_reject);
+}
+
+void cmd_invite(int cid, char **f, int nf)
+{
+    (void)nf;
+    owner_target_cmd(cid, CMD_INVITE, f[1], 1, invite_now);
+}
+
+void cmd_kick(int cid, char **f, int nf)
+{
+    (void)nf;
+    owner_target_cmd(cid, CMD_KICK, f[1], 0, room_kick);
+}
+
+/* tra loi/tu choi loi moi theo id phong; id sai -> NO_INVITE */
+static void invite_id_cmd(int cid, CmdId cmd, const char *typed,
+                          RoomErr (*fn)(const char *user, int id))
+{
+    int id = parse_room_id(typed);
+    RoomErr e = id == 0 ? RM_NO_INVITE : fn(session_user(cid), id);
+    if (e != RM_OK) {
+        send_room_err(cid, cmd, e);
+        return;
+    }
+    net_sendf(cid, "OK|%s|%d", cmd_name(cmd), id);
+}
+
+void cmd_invite_accept(int cid, char **f, int nf)
+{
+    (void)nf;
+    invite_id_cmd(cid, CMD_INVITE_ACCEPT, f[1], room_invite_accept);
+}
+
+void cmd_invite_reject(int cid, char **f, int nf)
+{
+    (void)nf;
+    invite_id_cmd(cid, CMD_INVITE_REJECT, f[1], room_invite_reject);
 }
 
 long long room_cmd_poll_timeout(long long now)

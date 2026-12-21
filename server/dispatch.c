@@ -39,6 +39,14 @@ static const struct {
     [CMD_ROOM_INFO]   = { CMD_ROOM_INFO,   cmd_room_info },
     [CMD_ROOM_LEAVE]  = { CMD_ROOM_LEAVE,  cmd_room_leave },
     [CMD_ROLESET]     = { CMD_ROLESET,     cmd_roleset },
+    [CMD_JOIN_REQ]    = { CMD_JOIN_REQ,    cmd_join_req },
+    [CMD_JOIN_CANCEL] = { CMD_JOIN_CANCEL, cmd_join_cancel },
+    [CMD_JOIN_ACCEPT] = { CMD_JOIN_ACCEPT, cmd_join_accept },
+    [CMD_JOIN_REJECT] = { CMD_JOIN_REJECT, cmd_join_reject },
+    [CMD_INVITE]      = { CMD_INVITE,      cmd_invite },
+    [CMD_INVITE_ACCEPT] = { CMD_INVITE_ACCEPT, cmd_invite_accept },
+    [CMD_INVITE_REJECT] = { CMD_INVITE_REJECT, cmd_invite_reject },
+    [CMD_KICK]        = { CMD_KICK,        cmd_kick },
 };
 
 void dispatch_line(int cid, char *line)
