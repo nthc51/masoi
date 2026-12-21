@@ -38,7 +38,7 @@ Khi server không xác định được lệnh (tên lệnh lạ, dòng quá dà
 | `BAD_USERNAME` (`E_BAD_USERNAME`) | Username không đúng ràng buộc (mục 4.1) | `REGISTER` |
 | `BAD_PASSWORD` (`E_BAD_PASSWORD`) | Mật khẩu không đúng ràng buộc (mục 4.1) | `REGISTER`, `CHPASS` |
 | `USER_EXISTS` (`E_USER_EXISTS`) | Username đã tồn tại (không phân biệt hoa thường) | `REGISTER` |
-| `LOGIN_FAILED` (`E_LOGIN_FAILED`) | Sai tên hoặc sai mật khẩu; hai trường hợp cho **cùng một dòng** để không lộ tên nào tồn tại | `LOGIN` |
+| `LOGIN_FAILED` (`E_LOGIN_FAILED`) | Sai tên hoặc sai mật khẩu; hai trường hợp trả **cùng một dòng** (không khẳng định tên tài khoản được giấu: `LOCKED`, `USER_EXISTS` và thời gian xử lý vẫn cho biết) | `LOGIN` |
 | `LOCKED` (`E_LOCKED`) | Tài khoản đang bị khóa sau 5 lần sai liên tiếp; thông báo có dạng `... thu lai sau N giay` | `LOGIN` |
 | `ALREADY_LOGGED_IN` (`E_ALREADY_LOGGED_IN`) | Kết nối này đã đăng nhập, cần `LOGOUT` trước | `LOGIN` |
 | `WRONG_PASSWORD` (`E_WRONG_PASSWORD`) | Mật khẩu cũ không đúng | `CHPASS` |

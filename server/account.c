@@ -146,13 +146,23 @@ static int parse_line(char *line, Account *a)
     return 1;
 }
 
-/* Xu ly 1 dong da gom; tra 1 neu nhan, 0 neu bo (hong/trung). */
-static int load_line(char *line, int too_long)
+/* Xu ly 1 dong da gom; tra 1 neu nhan, 0 neu bo (hong/trung), -1 het bo nho. */
+static int load_line(char *line, size_t len, int too_long)
 {
     Account a;
+    if (len > 0 && line[len - 1] == '\r') line[--len] = 0;   /* file CRLF */
     if (too_long || !parse_line(line, &a)) return 0;
     if (acc_find(a.name) >= 0) return 0;
-    return push(&a) == 0;
+    return push(&a) == 0 ? 1 : -1;
+}
+
+/* Loi doc / het bo nho khi nap: khoa ghi, bo bang, de main.c tu choi chay. */
+static int load_fail(FILE *f)
+{
+    fclose(f);
+    acc_free();
+    g_locked = 1;
+    return -1;
 }
 
 int acc_init(const char *path, long long lock_ms, int *bad)
@@ -178,7 +188,9 @@ int acc_init(const char *path, long long lock_ms, int *bad)
         if (c == EOF && len == 0 && !too_long) break;
         if (c == '\n' || c == EOF) {
             line[len] = 0;
-            if (!load_line(line, too_long)) nbad++;
+            int r = load_line(line, len, too_long);
+            if (r < 0) return load_fail(f);
+            if (r == 0) nbad++;
             len = 0;
             too_long = 0;
             if (c == EOF) break;
@@ -188,6 +200,7 @@ int acc_init(const char *path, long long lock_ms, int *bad)
             line[len++] = (char)c;
         }
     }
+    if (ferror(f)) return load_fail(f);   /* loi doc giua file khong phai EOF */
     fclose(f);
     if (bad) *bad = nbad;
     return g_n;

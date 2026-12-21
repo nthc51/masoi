@@ -387,7 +387,9 @@ void net_shutdown(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) {
         Conn *c = &g_conns[i];
-        if (c->fd >= 0) conn_finish(c);   /* gui not nhu dong binh thuong */
+        if (c->fd < 0) continue;
+        net_close(i);                     /* bao hook (log DISCONNECT) dung 1 lan */
+        conn_finish(c);                   /* gui not nhu dong binh thuong */
     }
     if (g_listen_fd >= 0) close(g_listen_fd);
     g_listen_fd = -1;

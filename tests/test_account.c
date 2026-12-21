@@ -322,6 +322,35 @@ static void test_top(void)
     tmp_end();
 }
 
+static void test_crlf_file(void)
+{
+    char buf[1024];
+    int bad = -1;
+    tmp_begin();
+    write_file("alice:$6$s$h:1:2:3:4:100\r\nbob:$6$s$h:0:0:0:0:5\r\n");
+    CHECK(acc_init(g_path, 60000, &bad) == 2);
+    CHECK(acc_count() == 2 && bad == 0);
+    CHECK(acc_register("dave", "secret1", 7) == ACC_OK);
+    CHECK(read_file(g_path, buf, sizeof buf) > 0);
+    CHECK(count_lines(buf) == 3);
+    CHECK(strstr(buf, "alice:$6$s$h:1:2:3:4:100\n") != NULL);
+    CHECK(strstr(buf, "bob:$6$s$h:0:0:0:0:5\n") != NULL);
+    tmp_end();
+}
+
+static void test_read_error(void)
+{
+    char dir[160];
+    tmp_begin();
+    snprintf(dir, sizeof dir, "%s/adir", g_dir);
+    CHECK(mkdir(dir, 0700) == 0);
+    /* fopen thu muc thanh cong, getc loi EISDIR: khong duoc coi la EOF */
+    CHECK(acc_init(dir, 60000, NULL) == -1);
+    CHECK(acc_count() == 0);
+    CHECK(acc_register("Bob", "secret1", 1) == ACC_IO);
+    tmp_end();
+}
+
 int main(void)
 {
     test_valid_username();
@@ -337,6 +366,8 @@ int main(void)
     test_unreadable_file();
     test_file_mode();
     test_top();
+    test_crlf_file();
+    test_read_error();
     printf("test_account: %d/%d %s\n", g_checks - g_fails, g_checks,
            g_fails ? "FAIL" : "PASS");
     return g_fails ? 1 : 0;

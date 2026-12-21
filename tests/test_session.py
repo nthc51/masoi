@@ -377,7 +377,28 @@ def test_restart_persists(path):
             srv.kill()
 
 
+def test_shutdown_logs_disconnect(path):
+    with tempfile.TemporaryDirectory() as tmp:
+        srv = Server(path, tmp)
+        try:
+            b = Bot(srv.port)
+            b.send_raw(b"PING\n")
+            expect(b.line() == "OK|PING|PONG", "khong co PONG")
+            peer = "127.0.0.1:%d" % b.sock.getsockname()[1]
+            rc = srv.stop()          # SIGTERM khi Bot con ket noi
+            expect(rc == 0, "ma thoat server = %r" % rc)
+            lines = srv.log_lines()
+            dis = [i for i, l in enumerate(lines) if "[%s]" % peer in l and "DISCONNECT" in l]
+            stop = [i for i, l in enumerate(lines) if "SERVER_STOP" in l]
+            expect(len(dis) == 1 and len(stop) == 1 and dis[0] < stop[0],
+                   "DISCONNECT truoc SERVER_STOP: %r" % lines)
+            b.close()
+        finally:
+            srv.kill()
+
+
 TESTS = [
+    test_shutdown_logs_disconnect,
     test_log_connect_disconnect,
     test_log_dirs_created,
     test_bad_time_scale,

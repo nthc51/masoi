@@ -303,6 +303,40 @@ static void test_cmd_translate_account(void)
     CHECK(cmd_translate("/online x", out, n) == CL_LOCAL_ERR);
 }
 
+/* Ten lenh client gui phai khop protocol.h (loi bai dau gia: lech ten/so truong). */
+static void test_client_matches_protocol(void)
+{
+    static const char *const slash[] = { "ping", "register", "login", "logout",
+        "chpass", "profile", "top", "online" };
+    int seen[CMD__COUNT] = { 0 };
+    char in[128], out[MAX_LINE + 1];
+    for (size_t s = 0; s < sizeof slash / sizeof slash[0]; s++) {
+        for (int na = 0; na <= 3; na++) {
+            size_t len = (size_t)snprintf(in, sizeof in, "/%s", slash[s]);
+            for (int k = 0; k < na; k++)
+                len += (size_t)snprintf(in + len, sizeof in - len, " a%d", k);
+            if (cmd_translate(in, out, sizeof out) != CL_SEND) continue;
+            char *f[PROTO_MAX_FIELDS];
+            int nf = proto_split(out, f, PROTO_MAX_FIELDS);
+            int id = proto_find_cmd(f[0]);
+            CHECK(id >= 0);
+            if (id < 0) continue;
+            const CmdInfo *ci = proto_cmd_info((CmdId)id);
+            CHECK(nf - 1 >= ci->min_args && nf - 1 <= ci->max_args);
+            seen[id] = 1;
+        }
+    }
+    for (int i = 0; i < CMD__COUNT; i++) CHECK(seen[i]);
+
+    /* tien to ONLINE cua online.c phai la "OK|<ten ONLINE>|" */
+    OnlineAcc a;
+    int done = 0;
+    char line[64];
+    snprintf(line, sizeof line, "OK|%s|1/1|ann", proto_cmd_info(CMD_ONLINE)->name);
+    online_init(&a);
+    CHECK(online_feed(&a, line, out, sizeof out, &done) == 1 && done);
+}
+
 static void test_online_acc(void)
 {
     OnlineAcc a;
@@ -397,6 +431,7 @@ int main(void)
     test_cmd_translate();
     test_cmd_translate_account();
     test_online_acc();
+    test_client_matches_protocol();
     test_cmd_translate_max_line();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
