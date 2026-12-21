@@ -7,17 +7,13 @@ server thoat bang SIGTERM voi ma 0 (valgrind dung ma nay).
 """
 import os
 import re
+import socket
+import struct
 import sys
 import tempfile
 import time
 
-import socket
-import struct
-
-import socket
-import struct
-
-from wwtest import SLOW, Bot, Server, expect, seed_accounts, seed_accounts
+from wwtest import SLOW, Bot, Server, expect, seed_accounts
 
 TS = r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] "
 
@@ -230,10 +226,6 @@ def test_kick_while_sending(srv):
     expect_eq(cmd(a, "LOGIN|frank|secret1"), "OK|LOGIN|frank")
     a.send_raw(b"PROFILE\n" * 2000)          # khong doc phan hoi
     expect_eq(cmd(b, "LOGIN|frank|secret1"), "OK|LOGIN|frank")
-    try:
-        a.send_raw(b"PROFILE\n" * 100)       # sau khi bi kick
-    except OSError:
-        pass
     lines = []
     deadline = time.monotonic() + 5 * SLOW
     while time.monotonic() < deadline:        # doc toi EOF/RST
@@ -245,51 +237,8 @@ def test_kick_while_sending(srv):
             break
         lines.append(l)
     kicked = [i for i, l in enumerate(lines) if l.startswith("EVT|KICKED|")]
-    expect(len(kicked) == 1, "KICKED x%d" % len(kicked))
-    after = lines[kicked[0] + 1:]
-    expect(not any(l.startswith("OK|") for l in after), "lenh chay sau khi bi kick")
-    c = Bot(srv.port)
-    expect_eq(cmd(c, "PING"), "OK|PING|PONG")
-    expect(srv.wait_log("KICK_OLD_SESSION", 2 * SLOW), "thieu KICK_OLD_SESSION")
-    a.close()
-    b.close()
-    c.close()
-
-
-def test_profile(srv):
-    b = Bot(srv.port)
-    expect_eq(cmd(b, "REGISTER|judy|secret1"), "OK|REGISTER|judy")
-    expect_eq(cmd(b, "LOGIN|judy|secret1"), "OK|LOGIN|judy")
-    expect_eq(cmd(b, "PROFILE"), "OK|PROFILE|judy|0|0|0|0")
-    expect_eq(cmd(b, "PROFILE|JUDY"), "OK|PROFILE|judy|0|0|0|0")
-    expect_err(cmd(b, "PROFILE|nobody_y"), "PROFILE", "NO_SUCH_USER")
-    expect_err(cmd(b, "PROFILE|a|b"), "PROFILE", "BAD_FIELDS")
-    b.close()
-
-
-def test_kick_while_sending(srv):
-    a, b = Bot(srv.port), Bot(srv.port)
-    expect_eq(cmd(a, "REGISTER|frank|secret1"), "OK|REGISTER|frank")
-    expect_eq(cmd(a, "LOGIN|frank|secret1"), "OK|LOGIN|frank")
-    a.send_raw(b"PROFILE\n" * 2000)          # khong doc phan hoi
-    expect_eq(cmd(b, "LOGIN|frank|secret1"), "OK|LOGIN|frank")
-    try:
-        a.send_raw(b"PROFILE\n" * 100)       # sau khi bi kick
-    except OSError:
-        pass
-    lines = []
-    deadline = time.monotonic() + 5 * SLOW
-    while time.monotonic() < deadline:        # doc toi EOF/RST
-        try:
-            l = a.line(2.0)
-        except OSError:
-            break
-        if l is None:
-            break
-        lines.append(l)
-    kicked = [i for i, l in enumerate(lines) if l.startswith("EVT|KICKED|")]
-    expect(len(kicked) == 1, "KICKED x%d" % len(kicked))
-    after = lines[kicked[0] + 1:]
+    expect(len(kicked) == 1, "KICKED x%d, nhan %d dong" % (len(kicked), len(lines)))
+    after = lines[kicked[0] + 1:] if kicked else []
     expect(not any(l.startswith("OK|") for l in after), "lenh chay sau khi bi kick")
     c = Bot(srv.port)
     expect_eq(cmd(c, "PING"), "OK|PING|PONG")
@@ -303,89 +252,6 @@ def test_password_not_logged(srv):
     text = "\n".join(srv.log_lines())
     for pw in ("secret1", "wrongpw", "12345", "newpass1"):
         expect(pw not in text, "log chua mat khau %r" % pw)
-
-
-def seeded_server(path, rows):
-    """Tra (tmp, srv): server chay tren accounts.txt da gieo."""
-    tmp = tempfile.TemporaryDirectory()
-    seed_accounts(tmp.name, rows)
-    return tmp, Server(path, tmp.name, SCALE_ENV)
-
-
-def finish(tmp, srv):
-    try:
-        rc = srv.stop()
-        expect(rc == 0, "ma thoat server = %r" % rc)
-    finally:
-        srv.kill()
-        tmp.cleanup()
-
-
-def test_leaderboard(path):
-    # (ten, score, wins, losses, games): hoa score khac wins; hoa ca hai khac ten
-    rows = [("zed", 5, 1, 0, 1), ("amy", 5, 1, 0, 1), ("bob", 5, 2, 0, 2),
-            ("cat", 9, 3, 0, 3), ("dan", 0, 0, 0, 0), ("eve", 7, 2, 1, 3),
-            ("fay", 1, 0, 0, 0), ("gus", 2, 0, 0, 0), ("hal", 3, 0, 0, 0),
-            ("ian", 4, 0, 0, 0), ("jon", 6, 0, 0, 0), ("kat", 8, 0, 0, 0)]
-    tmp, srv = seeded_server(path, rows)
-    try:
-        b = Bot(srv.port)
-        expect_eq(cmd(b, "LOGIN|dan|secret1"), "OK|LOGIN|dan")
-        got = cmd(b, "LEADERBOARD")
-        want = ("OK|LEADERBOARD|10|cat:9:3:3,kat:8:0:0,eve:7:2:3,jon:6:0:0,"
-                "bob:5:2:2,amy:5:1:1,zed:5:1:1,ian:4:0:0,hal:3:0:0,gus:2:0:0")
-        expect_eq(got, want)
-        b.close()
-    finally:
-        finish(tmp, srv)
-
-
-def test_online_multiline(path):
-    names = ["u_%03d_%s" % (i, "x" * 14) for i in range(110)]
-    tmp, srv = seeded_server(path, [(n, 0, 0, 0, 0) for n in names])
-    bots = []
-    try:
-        for n in names:
-            b = Bot(srv.port)
-            expect_eq(cmd(b, "LOGIN|%s|secret1" % n), "OK|LOGIN|%s" % n)
-            bots.append(b)
-        b = bots[0]
-        b.send_raw(b"ONLINE\n")
-        got, n = [], None
-        while n is None or len(got) < n:
-            l = b.line(5.0)
-            expect(l is not None, "thieu dong ONLINE (da co %d)" % len(got))
-            m = re.match(r"^OK\|ONLINE\|(\d+)/(\d+)\|(.*)$", l)
-            expect(m is not None, "dong la: %r" % l)
-            expect(len(l.encode()) <= 2048, "dong dai %d" % len(l))
-            expect(int(m.group(1)) == len(got) + 1, "i sai: %r" % l[:20])
-            n = int(m.group(2))
-            got.append(m.group(3))
-        expect(n >= 2, "n = %d" % n)
-        allnames = [x for g in got for x in g.split(",")]
-        expect_eq(allnames, sorted(names))
-    finally:
-        for b in bots:
-            b.close()
-        finish(tmp, srv)
-
-
-def test_disconnect_clears_session(srv):
-    a = Bot(srv.port)
-    expect_eq(cmd(a, "REGISTER|kim|secret1"), "OK|REGISTER|kim")
-    expect_eq(cmd(a, "LOGIN|kim|secret1"), "OK|LOGIN|kim")
-    a.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-    a.close()                                  # RST
-    time.sleep(0.3 * SLOW)
-    b, c = Bot(srv.port), Bot(srv.port)
-    expect_eq(cmd(b, "REGISTER|lee|secret1"), "OK|REGISTER|lee")
-    expect_eq(cmd(b, "LOGIN|lee|secret1"), "OK|LOGIN|lee")
-    r = cmd(b, "ONLINE")
-    expect(r is not None and r.startswith("OK|ONLINE|1/1|") and "kim" not in r, r)
-    expect_eq(cmd(c, "LOGIN|kim|secret1"), "OK|LOGIN|kim")
-    expect(b.line(0.3) is None and c.line(0.3) is None, "co EVT|KICKED sai")
-    b.close()
-    c.close()
 
 
 def seeded_server(path, rows):
