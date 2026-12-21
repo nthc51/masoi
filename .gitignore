@@ -9,3 +9,4 @@
 # file nen goc cua code tham khao
 *.zip
 __pycache__/
+.superpowers/

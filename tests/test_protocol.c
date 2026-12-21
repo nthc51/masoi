@@ -151,8 +151,53 @@ static void test_lb_stop(void)
     got_free(&g);
 }
 
+/* '\r' tinh vao MAX_LINE: 2047+"\r\n" nhan, 2048+"\r\n" qua dai */
+static void test_lb_crlf_boundary(void)
+{
+    LineBuf lb; Got g = {0};
+    char *s = repeat_char('a', MAX_LINE - 1);
+    lb_init(&lb);
+    feed_str(&lb, s, &g);
+    feed_str(&lb, "\r\n", &g);
+    CHECK(g.n == 1 && strlen(g.lines[0]) == MAX_LINE - 1);
+    got_free(&g);
+    free(s);
+
+    s = repeat_char('a', MAX_LINE);
+    lb_init(&lb);
+    feed_str(&lb, s, &g);
+    feed_str(&lb, "\r\nPING\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[0], "<TOO_LONG>") == 0 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+    free(s);
+}
+
+static int stop_on_too_long(void *ctx, char *line, int too_long)
+{
+    collect(ctx, line, too_long);
+    return too_long;
+}
+
+/* dung ngay o nhanh too_long; lan feed sau van bo phan con lai cua dong */
+static void test_lb_stop_too_long(void)
+{
+    LineBuf lb; Got g = {0};
+    char *s = repeat_char('a', MAX_LINE + 10);
+    lb_init(&lb);
+    size_t used = lb_feed(&lb, s, MAX_LINE + 10, stop_on_too_long, &g);
+    CHECK(used == MAX_LINE + 1);
+    CHECK(g.n == 1 && strcmp(g.lines[0], "<TOO_LONG>") == 0);
+    feed_str(&lb, s + used, &g);
+    feed_str(&lb, "\nPING\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+    free(s);
+}
+
 int main(void)
 {
+    test_lb_crlf_boundary();
+    test_lb_stop_too_long();
     test_lb_two_in_one();
     test_lb_split_three();
     test_lb_crlf();
