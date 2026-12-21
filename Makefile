@@ -7,7 +7,8 @@ BIN     = bin
 OBJ     = $(BIN)/obj
 
 COMMON_SRCS = common/protocol.c common/util.c
-SERVER_SRCS = server/main.c server/net.c server/dispatch.c server/logger.c $(COMMON_SRCS)
+SERVER_SRCS = server/main.c server/net.c server/dispatch.c server/logger.c \
+              server/account.c server/session.c server/account_cmd.c $(COMMON_SRCS)
 CLIENT_SRCS = client/main.c client/commands.c client/ui.c $(COMMON_SRCS)
 
 TEST_PROTOCOL_SRCS  = tests/test_protocol.c client/commands.c $(COMMON_SRCS)
@@ -29,7 +30,7 @@ client: $(BIN)/client
 
 $(BIN)/server: $(call objs,$(SERVER_SRCS))
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS) $(LDLIBS_CRYPT)
 
 $(BIN)/client: $(call objs,$(CLIENT_SRCS))
 	@mkdir -p $(@D)

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -42,6 +43,11 @@ static void on_line(int cid, char *line)
         g_bye_cid = cid;
         net_close(cid);
         g_send_after_close = net_send_line(cid, "X");
+    } else if (strncmp(line, "KILL ", 5) == 0) {
+        /* dong ket noi KHAC tu handler (giong kick phien cu) */
+        int other = atoi(line + 5);
+        net_send_line(other, "KICKED");
+        net_close(other);
     } else if (strcmp(line, "QUIT") == 0) {
         net_send_line(cid, "BYE");   /* xep hang roi dong ngay: phai duoc gui not */
         net_close(cid);
@@ -172,6 +178,53 @@ static void test_slot_reuse(void)
     CHECK(net_peer(old_cid) == NULL);
 }
 
+/* Handler cua ket noi A dong ket noi B (kick phien cu) trong cung vong poll ma
+ * B cung co dong cho doc: cac dong cua B khong duoc xu ly, B van nhan "KICKED"
+ * truoc EOF. A co cid nho hon nen duoc xu ly truoc B trong vong poll. */
+static int learn_cid(int fd)
+{
+    rec_reset();
+    CHECK(send(fd, "PING\n", 5, 0) == 5);
+    rounds(2);
+    return g_last_cid;
+}
+
+static void test_close_other_mid_round(void)
+{
+    int a = connect_client();
+    int ca = learn_cid(a);
+    int b = connect_client();
+    int cb = learn_cid(b);
+    CHECK(ca >= 0 && cb > ca);
+
+    rec_reset();
+    char kill[32];
+    int kn = snprintf(kill, sizeof kill, "KILL %d\n", cb);
+    CHECK(send(b, "PING\nPING\n", 10, 0) == 10);
+    CHECK(send(a, kill, (size_t)kn, 0) == kn);
+    struct timespec ts = { 0, 100 * 1000 * 1000 };
+    nanosleep(&ts, NULL);                    /* ca 2 deu san sang doc trong 1 vong */
+    net_poll_once(100);
+    CHECK(g_nrec == 1 && strncmp(g_rec[0], "KILL", 4) == 0);
+    if (g_nrec != 1) printf("  %d lines handled\n", g_nrec);
+    rounds(2);
+    CHECK(g_nrec == 1);
+
+    char buf[64];
+    size_t got = 0;
+    for (;;) {
+        ssize_t r = recv(b, buf + got, sizeof buf - 1 - got, 0);
+        if (r <= 0) { CHECK(r == 0); break; }
+        got += (size_t)r;
+        if (got >= sizeof buf - 1) break;
+    }
+    buf[got] = '\0';
+    CHECK(strcmp(buf, "KICKED\n") == 0);
+    close(b);
+    close(a);
+    rounds(2);
+}
+
 #define BUDGET_TOTAL 200000
 /* gui tiep phan con lai, khong chan; tra ve tong da gui */
 static size_t pump(int fd, const char *data, size_t sent)
@@ -226,6 +279,7 @@ int main(void)
     test_close_mid_batch();
     test_flush_on_close();
     test_slot_reuse();
+    test_close_other_mid_round();
     test_read_budget();
 
     net_shutdown();

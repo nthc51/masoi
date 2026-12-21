@@ -63,7 +63,7 @@ int proto_split(char *line, char **fields, int max_fields)
 }
 
 static const CmdInfo g_cmds[CMD__COUNT] = {
-#define X(n, a, b) { #n, a, b },
+#define X(n, a, b, c) { #n, a, b, c },
     PROTO_COMMANDS(X)
 #undef X
 };

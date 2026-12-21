@@ -1,11 +1,13 @@
 /* Bang lenh: tach truong -> tim lenh -> kiem tra so truong
- * -> (buoc 2: kiem tra dang nhap) -> goi handler. */
+ * -> kiem tra dang nhap -> goi handler. */
 #include <stddef.h>
 
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "dispatch.h"
+#include "account_cmd.h"
 #include "net.h"
+#include "session.h"
 
 /* f[0] = ten lenh, f[1..nf-1] = tham so */
 typedef void (*handler_fn)(int cid, char **f, int nf);
@@ -21,7 +23,11 @@ static const struct {
     CmdId      id;
     handler_fn fn;
 } HANDLERS[CMD__COUNT] = {
-    [CMD_PING] = { CMD_PING, h_ping },
+    [CMD_PING]     = { CMD_PING,     h_ping },
+    [CMD_REGISTER] = { CMD_REGISTER, cmd_register },
+    [CMD_LOGIN]    = { CMD_LOGIN,    cmd_login },
+    [CMD_LOGOUT]   = { CMD_LOGOUT,   cmd_logout },
+    [CMD_CHPASS]   = { CMD_CHPASS,   cmd_chpass },
 };
 
 void dispatch_line(int cid, char *line)
@@ -29,7 +35,7 @@ void dispatch_line(int cid, char *line)
     char *f[PROTO_MAX_FIELDS];
     int nf = proto_split(line, f, PROTO_MAX_FIELDS);
     int id = nf > 0 ? proto_find_cmd(f[0]) : -1;
-    if (id < 0 || HANDLERS[id].fn == NULL) {
+    if (id < 0) {
         net_sendf(cid, "ERR|%s|%s|Lenh khong ton tai", PROTO_NO_CMD, E_UNKNOWN_CMD);
         return;
     }
@@ -39,7 +45,15 @@ void dispatch_line(int cid, char *line)
         net_sendf(cid, "ERR|%s|%s|So truong khong hop le", ci->name, E_BAD_FIELDS);
         return;
     }
-    /* TODO buoc 2: kiem tra dang nhap (tru REGISTER/LOGIN/PING) */
+    if (ci->auth && session_user(cid) == NULL) {
+        net_sendf(cid, "ERR|%s|%s|Can dang nhap truoc", ci->name, E_AUTH_REQUIRED);
+        session_log(cid, "ACCESS_DENIED", "%s chua dang nhap", ci->name);
+        return;
+    }
+    if (HANDLERS[id].fn == NULL) {   /* lenh da khai bao, chua co handler */
+        net_sendf(cid, "ERR|%s|%s|Lenh khong ton tai", PROTO_NO_CMD, E_UNKNOWN_CMD);
+        return;
+    }
     HANDLERS[id].fn(cid, f, nf);
 }
 

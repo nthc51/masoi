@@ -245,6 +245,10 @@ static void test_find_cmd(void)
     CHECK(proto_cmd_info(CMD_PING)->min_args == 0);
     CHECK(strcmp(proto_cmd_info(CMD_PING)->name, "PING") == 0);
     CHECK(proto_cmd_info((CmdId)CMD__COUNT) == NULL);
+    CHECK(proto_cmd_info(CMD_PING)->auth == 0);
+    CHECK(proto_cmd_info(CMD_REGISTER)->auth == 0);
+    CHECK(proto_cmd_info(CMD_LOGOUT)->auth == 1);
+    CHECK(proto_find_cmd("LOGIN") == CMD_LOGIN);
 }
 
 /* ---- client/commands.c ---- */

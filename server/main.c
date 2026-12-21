@@ -9,9 +9,12 @@
 #include <unistd.h>
 
 #include "../common/config.h"
+#include "../common/util.h"
+#include "account.h"
 #include "dispatch.h"
 #include "logger.h"
 #include "net.h"
+#include "session.h"
 
 static volatile sig_atomic_t g_running = 1;
 static int g_wake[2] = { -1, -1 };   /* self-pipe: signal -> danh thuc poll */
@@ -70,17 +73,6 @@ static void install_signals(void)
     signal(SIGPIPE, SIG_IGN);
 }
 
-/* Tam thoi (Task 3 chuyen sang session.c): log ket noi/ngat */
-static void on_conn_open(int cid)
-{
-    log_event(net_peer(cid), NULL, "CONNECT", "%s", "");
-}
-
-static void on_conn_close(int cid)
-{
-    log_event(net_peer(cid), NULL, "DISCONNECT", "%s", "");
-}
-
 static int make_dir(const char *path)
 {
     if (mkdir(path, 0755) < 0 && errno != EEXIST) {
@@ -90,9 +82,24 @@ static int make_dir(const char *path)
     return 0;
 }
 
+/* Nap accounts.txt. File co nhung doc loi -> tu choi khoi dong (tranh ghi de).
+ * Log ACCOUNTS_LOADED de sau SERVER_START (dong log dau luon la SERVER_START). */
+static int load_accounts(int *n, int *bad)
+{
+    *bad = 0;
+    *n = acc_init(ACCOUNTS_FILE, util_scaled_ms(T_LOGIN_LOCK), bad);
+    if (*n < 0) {
+        log_event(NULL, NULL, "ACCOUNTS_ERROR", "khong doc duoc %s", ACCOUNTS_FILE);
+        fprintf(stderr, "khong doc duoc %s, dung server\n", ACCOUNTS_FILE);
+        acc_free();
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    int port = PORT;
+    int port = PORT, nacc = 0, nbad = 0;
     if (argc > 2) {
         fprintf(stderr, "usage: %s [port]\n", argv[0]);
         return 2;
@@ -104,9 +111,15 @@ int main(int argc, char **argv)
     if (make_dir(DATA_DIR) < 0 || make_dir(LOG_DIR) < 0) return 1;
     if (log_open(SERVER_LOG) < 0)
         fprintf(stderr, "khong mo duoc %s, log ghi ra stderr\n", SERVER_LOG);
+    if (load_accounts(&nacc, &nbad) < 0) {
+        log_close();
+        return 1;
+    }
+    session_init();
     if (open_wake_pipe() < 0) {
         perror("pipe");
         close_wake_pipe();
+        acc_free();
         log_close();
         return 1;
     }
@@ -116,13 +129,15 @@ int main(int argc, char **argv)
     if (lfd < 0) {
         perror("net_listen");
         close_wake_pipe();
+        acc_free();
         log_close();
         return 1;
     }
     net_init(lfd, dispatch_line, dispatch_too_long);
     net_set_wakeup_fd(g_wake[0]);
-    net_set_hooks(on_conn_open, on_conn_close);
+    net_set_hooks(session_on_open, session_on_close);
     log_event(NULL, NULL, "SERVER_START", "port=%d", port);
+    log_event(NULL, NULL, "ACCOUNTS_LOADED", "n=%d bad=%d", nacc, nbad);
     printf("listening on %d\n", port);
     fflush(stdout);
 
@@ -136,6 +151,7 @@ int main(int argc, char **argv)
     }
     net_shutdown();
     close_wake_pipe();
+    acc_free();
     log_event(NULL, NULL, "SERVER_STOP", "%s", "");
     log_close();
     return rc;
