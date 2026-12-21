@@ -13,7 +13,10 @@ CLIENT_SRCS = client/main.c client/commands.c client/ui.c $(COMMON_SRCS)
 TEST_PROTOCOL_SRCS  = tests/test_protocol.c client/commands.c $(COMMON_SRCS)
 TEST_NET_CLOSE_SRCS = tests/test_net_close.c server/net.c server/logger.c $(COMMON_SRCS)
 
-TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close
+TEST_ACCOUNT_SRCS   = tests/test_account.c server/account.c common/util.c
+LDLIBS_CRYPT = -lcrypt
+
+TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close $(BIN)/test_account
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
@@ -40,6 +43,10 @@ $(BIN)/test_net_close: $(call objs,$(TEST_NET_CLOSE_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
 
+$(BIN)/test_account: $(call objs,$(TEST_ACCOUNT_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS) $(LDLIBS_CRYPT)
+
 $(OBJ)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -47,6 +54,7 @@ $(OBJ)/%.o: %.c
 test: all
 	./$(BIN)/test_protocol
 	./$(BIN)/test_net_close
+	./$(BIN)/test_account
 	python3 tests/test_net.py $(BIN)/server
 	python3 tests/test_session.py $(BIN)/server
 
@@ -56,6 +64,7 @@ VGC = valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=a
 valgrind: all
 	$(VG) bin/test_protocol
 	$(VG) bin/test_net_close
+	$(VG) bin/test_account
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
 

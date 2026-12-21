@@ -27,8 +27,18 @@
 #define T_RECONNECT      90
 #define T_INVITE_EXPIRE  60
 
+/* Tai khoan */
+#define USERNAME_MIN      3
+#define USERNAME_MAX      20
+#define PASSWORD_MIN      6
+#define PASSWORD_MAX      64
+#define LOGIN_MAX_FAILS   5
+#define T_LOGIN_LOCK      60            /* giay, nhan WW_TIME_SCALE */
+#define LEADERBOARD_SIZE  10
+
 /* Duong dan (tuong doi theo thu muc chay server) */
 #define DATA_DIR      "data"
+#define ACCOUNTS_FILE "data/accounts.txt"
 #define LOG_DIR       "logs"
 #define SERVER_LOG    "logs/server.log"
 
