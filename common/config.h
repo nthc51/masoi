@@ -1,0 +1,30 @@
+/* Hang so cau hinh (dac ta muc 2). Thoi gian tinh bang giay,
+ * se nhan voi WW_TIME_SCALE khi chay (buoc 5). */
+#ifndef WW_CONFIG_H
+#define WW_CONFIG_H
+
+/* Mang */
+#define PORT          5500
+#define MAX_CLIENTS   200
+#define MAX_LINE      2048          /* byte, khong tinh '\n' */
+#define OUTQ_LIMIT    (256 * 1024)  /* hang doi ra 1 client; vuot -> ngat */
+#define READ_BUDGET   (64 * 1024)   /* doc toi da / ket noi / vong poll */
+
+/* Van choi */
+#define MIN_PLAYERS   5
+#define MAX_PLAYERS   12
+
+/* Thoi gian (giay) */
+#define T_ROLE_REVEAL    10
+#define T_NIGHT          60
+#define T_WITCH          20
+#define T_DAY_ANNOUNCE   5
+#define T_DISCUSS        120
+#define T_NOMINATE       30
+#define T_DEFENSE        30
+#define T_FINAL_VOTE     20
+#define T_HUNTER         20
+#define T_RECONNECT      90
+#define T_INVITE_EXPIRE  60
+
+#endif

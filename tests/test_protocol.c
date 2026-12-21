@@ -1,0 +1,168 @@
+/* Unit test cho common/protocol.c (khong can mang). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../common/config.h"
+#include "../common/protocol.h"
+
+static int g_checks, g_fails;
+
+#define CHECK(cond) do { \
+        g_checks++; \
+        if (!(cond)) { g_fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+/* ---- bo ghi cac dong ma LineBuf tra ra ---- */
+#define MAX_GOT 64
+typedef struct {
+    char *lines[MAX_GOT];
+    int   n;
+    const char *stop_at;   /* callback tra 1 khi gap dong nay */
+} Got;
+
+static int collect(void *ctx, char *line, int too_long)
+{
+    Got *g = ctx;
+    const char *s = too_long ? "<TOO_LONG>" : line;
+    if (g->n < MAX_GOT) {
+        size_t len = strlen(s);
+        g->lines[g->n] = malloc(len + 1);
+        memcpy(g->lines[g->n], s, len + 1);
+        g->n++;
+    }
+    return (g->stop_at && !too_long && strcmp(line, g->stop_at) == 0) ? 1 : 0;
+}
+
+static void got_free(Got *g)
+{
+    for (int i = 0; i < g->n; i++) free(g->lines[i]);
+    g->n = 0;
+}
+
+static size_t feed_str(LineBuf *lb, const char *s, Got *g)
+{
+    return lb_feed(lb, s, strlen(s), collect, g);
+}
+
+static char *repeat_char(char c, size_t n)
+{
+    char *s = malloc(n + 1);
+    memset(s, c, n);
+    s[n] = '\0';
+    return s;
+}
+
+/* ---- LineBuf ---- */
+static void test_lb_two_in_one(void)
+{
+    LineBuf lb; Got g = {0};
+    lb_init(&lb);
+    feed_str(&lb, "PING\nPING\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[0], "PING") == 0 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+}
+
+static void test_lb_split_three(void)
+{
+    LineBuf lb; Got g = {0};
+    lb_init(&lb);
+    feed_str(&lb, "PI", &g);
+    feed_str(&lb, "N", &g);
+    CHECK(g.n == 0);
+    feed_str(&lb, "G\n", &g);
+    CHECK(g.n == 1 && strcmp(g.lines[0], "PING") == 0);
+    got_free(&g);
+}
+
+static void test_lb_crlf(void)
+{
+    LineBuf lb; Got g = {0};
+    lb_init(&lb);
+    feed_str(&lb, "PING\r\n", &g);
+    CHECK(g.n == 1 && strcmp(g.lines[0], "PING") == 0);
+    got_free(&g);
+}
+
+static void test_lb_empty_lines(void)
+{
+    LineBuf lb; Got g = {0};
+    lb_init(&lb);
+    feed_str(&lb, "\n\r\n\nPING\n", &g);
+    CHECK(g.n == 1 && strcmp(g.lines[0], "PING") == 0);
+    got_free(&g);
+}
+
+static void test_lb_exact_max(void)
+{
+    LineBuf lb; Got g = {0};
+    char *s = repeat_char('a', MAX_LINE);
+    lb_init(&lb);
+    feed_str(&lb, s, &g);
+    feed_str(&lb, "\n", &g);
+    CHECK(g.n == 1 && strlen(g.lines[0]) == MAX_LINE);
+    got_free(&g);
+    free(s);
+}
+
+static void test_lb_too_long(void)
+{
+    LineBuf lb; Got g = {0};
+    char *s = repeat_char('a', MAX_LINE + 1);
+    lb_init(&lb);
+    feed_str(&lb, s, &g);
+    feed_str(&lb, "\nPING\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[0], "<TOO_LONG>") == 0 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+    free(s);
+}
+
+static void test_lb_too_long_split(void)
+{
+    LineBuf lb; Got g = {0};
+    char *s = repeat_char('a', 1000);
+    lb_init(&lb);
+    for (int i = 0; i < 5; i++) feed_str(&lb, s, &g);
+    feed_str(&lb, "\nPING\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[0], "<TOO_LONG>") == 0 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+    free(s);
+}
+
+static void test_lb_partial_kept(void)
+{
+    LineBuf lb; Got g = {0};
+    lb_init(&lb);
+    feed_str(&lb, "PING\nPIN", &g);
+    CHECK(g.n == 1 && strcmp(g.lines[0], "PING") == 0);
+    feed_str(&lb, "G\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[1], "PING") == 0);
+    got_free(&g);
+}
+
+static void test_lb_stop(void)
+{
+    LineBuf lb; Got g = {0};
+    g.stop_at = "B";
+    lb_init(&lb);
+    size_t used = feed_str(&lb, "A\nB\nC\n", &g);
+    CHECK(g.n == 2 && strcmp(g.lines[0], "A") == 0 && strcmp(g.lines[1], "B") == 0);
+    CHECK(used == 4);
+    got_free(&g);
+}
+
+int main(void)
+{
+    test_lb_two_in_one();
+    test_lb_split_three();
+    test_lb_crlf();
+    test_lb_empty_lines();
+    test_lb_exact_max();
+    test_lb_too_long();
+    test_lb_too_long_split();
+    test_lb_partial_kept();
+    test_lb_stop();
+
+    printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
+    return g_fails ? 1 : 0;
+}
