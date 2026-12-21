@@ -4,6 +4,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <strings.h>
 
 #include "../common/config.h"
@@ -62,9 +63,11 @@ int session_login(int cid, const char *user)
     int old = session_find(user);
     if (old == cid) old = -1;
     if (old >= 0) {
+        char oldname[USERNAME_MAX + 1];   /* giu ten truoc khi DROP_SLOW co the xoa phien */
+        snprintf(oldname, sizeof oldname, "%s", g_user[old]);
         net_sendf(old, "EVT|%s|Tai khoan vua dang nhap tu noi khac", EV_KICKED);
         const char *np = net_peer(cid);
-        session_log(old, "KICK_OLD_SESSION", "boi %s", np ? np : "-");
+        log_event(net_peer(old), oldname, "KICK_OLD_SESSION", "boi %s", np ? np : "-");
         /* hook on_close log DISCONNECT va xoa phien; net.c khong xu ly them
          * dong nao cua 'old' sau khi da danh dau dong */
         net_close(old);
@@ -72,6 +75,20 @@ int session_login(int cid, const char *user)
     }
     snprintf(g_user[cid], sizeof g_user[cid], "%s", user);
     return old;
+}
+
+static int cmp_names(const void *a, const void *b)
+{
+    return strcasecmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+int session_online(const char **names, int max)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CLIENTS && n < max; i++)
+        if (g_user[i][0] != '\0') names[n++] = g_user[i];
+    qsort(names, (size_t)n, sizeof names[0], cmp_names);
+    return n;
 }
 
 void session_logout(int cid)

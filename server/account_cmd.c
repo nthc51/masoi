@@ -2,6 +2,8 @@
  * Khong bao gio ghi mat khau vao log; username chi ghi khi hop le. */
 #include "account_cmd.h"
 
+#include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "../common/protocol.h"
@@ -117,4 +119,68 @@ void cmd_chpass(int cid, char **f, int nf)
     }
     send_err(cid, CMD_CHPASS, code, msg);
     session_log(cid, "CHPASS_FAIL", "%s", code);
+}
+
+void cmd_profile(int cid, char **f, int nf)
+{
+    const char *who = nf > 1 ? f[1] : session_user(cid);   /* khong co u -> chinh minh */
+    int idx = who ? acc_find(who) : -1;
+    const Account *a = idx >= 0 ? acc_get(idx) : NULL;
+    if (a == NULL) {
+        send_err(cid, CMD_PROFILE, E_NO_SUCH_USER, "Khong co tai khoan nay");
+        return;
+    }
+    net_sendf(cid, "OK|%s|%s|%d|%d|%d|%d", proto_cmd_info(CMD_PROFILE)->name,
+              a->name, a->score, a->wins, a->losses, a->games);
+}
+
+void cmd_leaderboard(int cid, char **f, int nf)
+{
+    (void)f;
+    (void)nf;
+    int top[LEADERBOARD_SIZE];
+    int n = acc_top(top, LEADERBOARD_SIZE);
+    char body[LEADERBOARD_SIZE * (USERNAME_MAX + 48) + 1];
+    size_t len = 0;
+    body[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        const Account *a = acc_get(top[i]);
+        if (a == NULL || len >= sizeof body) continue;
+        int w = snprintf(body + len, sizeof body - len, "%s%s:%d:%d:%d",
+                         len ? "," : "", a->name, a->score, a->wins, a->games);
+        if (w > 0) len += (size_t)w;
+    }
+    net_sendf(cid, "OK|%s|%d|%s", proto_cmd_info(CMD_LEADERBOARD)->name, n, body);
+}
+
+/* ONLINE: gom ten vao dong cho toi khi them ten nua se vuot MAX_LINE */
+#define ONLINE_PREFIX_MAX 32   /* "OK|ONLINE|ddd/ddd|" co du cho */
+
+void cmd_online(int cid, char **f, int nf)
+{
+    (void)f;
+    (void)nf;
+    const char *names[MAX_CLIENTS];
+    int n = session_online(names, MAX_CLIENTS);
+    int start[MAX_CLIENTS + 1], lines = 0;     /* start[k] = ten dau cua dong k */
+    size_t used = 0;
+    for (int i = 0; i < n; i++) {
+        size_t need = strlen(names[i]) + 1;    /* ten + dau ',' */
+        if (i == 0 || used + need > (size_t)MAX_LINE - 1 - ONLINE_PREFIX_MAX) {
+            start[lines++] = i;
+            used = 0;
+        }
+        used += need;
+    }
+    start[lines] = n;
+    for (int k = 0; k < lines; k++) {
+        char row[MAX_LINE];
+        size_t len = 0;
+        row[0] = '\0';
+        for (int i = start[k]; i < start[k + 1]; i++) {
+            int w = snprintf(row + len, sizeof row - len, "%s%s", i > start[k] ? "," : "", names[i]);
+            if (w > 0) len += (size_t)w;
+        }
+        net_sendf(cid, "OK|%s|%d/%d|%s", proto_cmd_info(CMD_ONLINE)->name, k + 1, lines, row);
+    }
 }

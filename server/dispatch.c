@@ -28,6 +28,9 @@ static const struct {
     [CMD_LOGIN]    = { CMD_LOGIN,    cmd_login },
     [CMD_LOGOUT]   = { CMD_LOGOUT,   cmd_logout },
     [CMD_CHPASS]   = { CMD_CHPASS,   cmd_chpass },
+    [CMD_PROFILE]     = { CMD_PROFILE,     cmd_profile },
+    [CMD_LEADERBOARD] = { CMD_LEADERBOARD, cmd_leaderboard },
+    [CMD_ONLINE]      = { CMD_ONLINE,      cmd_online },
 };
 
 void dispatch_line(int cid, char *line)

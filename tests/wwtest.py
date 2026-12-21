@@ -130,6 +130,30 @@ class Server:
             self.proc.stdout.close()
 
 
+def seed_accounts(cwd, rows, env=None):
+    """Tao <cwd>/data/accounts.txt gom cac tai khoan (mat khau 'secret1').
+    rows: [(name, score, wins, losses, games)]. Chi bam 1 lan: chay server tam,
+    REGISTER 1 tai khoan de lay hash that, roi dung cho moi dong."""
+    srv = Server(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "..", "bin", "server"), cwd, env)
+    try:
+        b = Bot(srv.port)
+        b.send_raw(b"REGISTER|seed_tmp|secret1\n")
+        if b.line(5.0) != "OK|REGISTER|seed_tmp":
+            raise RuntimeError("seed REGISTER that bai")
+        b.close()
+        if srv.stop() != 0:
+            raise RuntimeError("seed server thoat loi")
+    finally:
+        srv.kill()
+    path = os.path.join(cwd, "data", "accounts.txt")
+    with open(path, encoding="utf-8") as f:
+        h = f.readline().split(":")[1]
+    with open(path, "w", encoding="utf-8") as f:
+        for name, score, wins, losses, games in rows:
+            f.write("%s:%s:%d:%d:%d:%d:0\n" % (name, h, score, wins, losses, games))
+
+
 def expect(cond, msg):
     if not cond:
         raise AssertionError(msg)

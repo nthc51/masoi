@@ -7,5 +7,8 @@ void cmd_register(int cid, char **f, int nf);
 void cmd_login(int cid, char **f, int nf);
 void cmd_logout(int cid, char **f, int nf);
 void cmd_chpass(int cid, char **f, int nf);
+void cmd_profile(int cid, char **f, int nf);
+void cmd_leaderboard(int cid, char **f, int nf);
+void cmd_online(int cid, char **f, int nf);
 
 #endif
