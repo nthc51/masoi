@@ -6,6 +6,7 @@
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "../client/commands.h"
+#include "../common/util.h"
 
 static int g_checks, g_fails;
 
@@ -296,8 +297,20 @@ static void test_cmd_translate_max_line(void)
     free(a);
 }
 
+static void test_time_scale(void)
+{
+    /* gia tri env chi doc 1 lan (cache) nen test chi dat 1 gia tri */
+    setenv("WW_TIME_SCALE", "0.2", 1);
+    CHECK(util_scaled_ms(60) == 12000);
+    CHECK(util_scaled_ms(0) == 1);
+    long long a = util_now_ms();
+    long long b = util_now_ms();
+    CHECK(b >= a);
+}
+
 int main(void)
 {
+    test_time_scale();
     test_lb_crlf_boundary();
     test_lb_stop_too_long();
     test_lb_two_in_one();

@@ -5,10 +5,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../common/config.h"
 #include "dispatch.h"
+#include "logger.h"
 #include "net.h"
 
 static volatile sig_atomic_t g_running = 1;
@@ -68,6 +70,26 @@ static void install_signals(void)
     signal(SIGPIPE, SIG_IGN);
 }
 
+/* Tam thoi (Task 3 chuyen sang session.c): log ket noi/ngat */
+static void on_conn_open(int cid)
+{
+    log_event(net_peer(cid), NULL, "CONNECT", "%s", "");
+}
+
+static void on_conn_close(int cid)
+{
+    log_event(net_peer(cid), NULL, "DISCONNECT", "%s", "");
+}
+
+static int make_dir(const char *path)
+{
+    if (mkdir(path, 0755) < 0 && errno != EEXIST) {
+        fprintf(stderr, "mkdir %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int port = PORT;
@@ -79,9 +101,13 @@ int main(int argc, char **argv)
         fprintf(stderr, "invalid port: %s (1..65535)\n", argv[1]);
         return 2;
     }
+    if (make_dir(DATA_DIR) < 0 || make_dir(LOG_DIR) < 0) return 1;
+    if (log_open(SERVER_LOG) < 0)
+        fprintf(stderr, "khong mo duoc %s, log ghi ra stderr\n", SERVER_LOG);
     if (open_wake_pipe() < 0) {
         perror("pipe");
         close_wake_pipe();
+        log_close();
         return 1;
     }
     install_signals();
@@ -90,10 +116,13 @@ int main(int argc, char **argv)
     if (lfd < 0) {
         perror("net_listen");
         close_wake_pipe();
+        log_close();
         return 1;
     }
     net_init(lfd, dispatch_line, dispatch_too_long);
     net_set_wakeup_fd(g_wake[0]);
+    net_set_hooks(on_conn_open, on_conn_close);
+    log_event(NULL, NULL, "SERVER_START", "port=%d", port);
     printf("listening on %d\n", port);
     fflush(stdout);
 
@@ -107,5 +136,7 @@ int main(int argc, char **argv)
     }
     net_shutdown();
     close_wake_pipe();
+    log_event(NULL, NULL, "SERVER_STOP", "%s", "");
+    log_close();
     return rc;
 }

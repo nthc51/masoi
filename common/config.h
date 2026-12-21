@@ -27,4 +27,9 @@
 #define T_RECONNECT      90
 #define T_INVITE_EXPIRE  60
 
+/* Duong dan (tuong doi theo thu muc chay server) */
+#define DATA_DIR      "data"
+#define LOG_DIR       "logs"
+#define SERVER_LOG    "logs/server.log"
+
 #endif

@@ -2,122 +2,19 @@
 """Test tich hop buoc 1: truyen dong qua server that.
 
 Cach chay: python3 tests/test_net.py bin/server
-Bien moi truong:
-  WW_SERVER_WRAPPER  lenh boc server (vd "valgrind --leak-check=full")
-  WW_CLIENT_WRAPPER  lenh boc bin/client (valgrind: dung --error-exitcode khac 1)
-  WW_TEST_SLOW       he so nhan moi timeout (mac dinh 1)
+(Bot/Server/expect nam trong tests/wwtest.py.)
 """
 import os
 import re
-import select
 import shlex
-import signal
 import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
-SLOW = float(os.environ.get("WW_TEST_SLOW", "1"))
-
-
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
-
-
-class Bot:
-    def __init__(self, port):
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5 * SLOW)
-        self.buf = b""
-
-    def send_raw(self, data):
-        self.sock.sendall(data)
-
-    def line(self, timeout=2.0):
-        """Tra 1 dong (khong co '\\n'), hoac None neu het gio / EOF."""
-        deadline = time.monotonic() + timeout * SLOW
-        while b"\n" not in self.buf:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return None
-            self.sock.settimeout(left)
-            try:
-                chunk = self.sock.recv(65536)
-            except socket.timeout:
-                return None
-            if not chunk:
-                return None
-            self.buf += chunk
-        raw, self.buf = self.buf.split(b"\n", 1)
-        return raw.decode("utf-8", "replace")
-
-    def close(self):
-        self.sock.close()
-
-
-class Server:
-    def __init__(self, path, cwd):
-        self.port = free_port()
-        wrapper = shlex.split(os.environ.get("WW_SERVER_WRAPPER", ""))
-        cmd = wrapper + [os.path.abspath(path), str(self.port)]
-        self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE)
-        self.out = b""   # stdout server da doc (doc bang os.read, khong chan)
-        try:
-            self._wait_listening()
-        except BaseException:
-            self.kill()
-            raise
-
-    def wait_stdout(self, text, timeout):
-        """Cho toi khi stdout server co dong bat dau bang 'text' (bytes).
-        Doc bang select + os.read nen khong bao gio chan qua 'timeout' s."""
-        deadline = time.monotonic() + timeout
-        fd = self.proc.stdout.fileno()
-        while True:
-            if any(l.startswith(text) for l in self.out.split(b"\n")):
-                return True
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return False
-            r, _, _ = select.select([fd], [], [], left)
-            if not r:
-                return False
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                return False
-            self.out += chunk
-
-    def _wait_listening(self):
-        if not self.wait_stdout(b"listening", 5 * SLOW):
-            raise RuntimeError("server khong in 'listening'")
-
-    def stop(self):
-        """SIGTERM, cho thoat; tra ma thoat (None neu phai kill)."""
-        if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
-        try:
-            return self.proc.wait(timeout=5 * SLOW)
-        except subprocess.TimeoutExpired:
-            return None
-
-    def kill(self):
-        if self.proc.poll() is None:
-            self.proc.kill()
-            self.proc.wait()
-        if self.proc.stdout:
-            self.proc.stdout.close()
-
-
-def expect(cond, msg):
-    if not cond:
-        raise AssertionError(msg)
-
+from wwtest import SLOW, Bot, expect, run_tests
 
 # ---- tests ----
 def test_ping(srv):
@@ -252,8 +149,8 @@ def test_slow_reader(srv):
         th.join(10 * SLOW)
         expect(not th.is_alive(), "server khong ngat client khong doc")
         expect(wait_eof(slow, 5 * SLOW), "socket slow khong bi server dong")
-        expect(srv.wait_stdout(b"drop slow client", 2 * SLOW),
-               "server khong in 'drop slow client'")
+        expect(srv.wait_log("DROP_SLOW", 2 * SLOW),
+               "server khong ghi log DROP_SLOW")
     finally:
         stop.set()
         try:
@@ -491,19 +388,7 @@ def main():
     if len(sys.argv) != 2:
         print("usage: test_net.py <server>")
         return 2
-    passed = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        srv = Server(sys.argv[1], tmp)
-        try:
-            for t in TESTS:
-                try:
-                    t(srv)
-                    passed += 1
-                    print("PASS %s" % t.__name__)
-                except Exception as e:  # noqa: BLE001
-                    print("FAIL %s: %s" % (t.__name__, e))
-        finally:
-            srv.kill()
+    passed = run_tests(TESTS, sys.argv[1])
     print("test_net: %d/%d PASS" % (passed, len(TESTS)))
     return 0 if passed == len(TESTS) else 1
 

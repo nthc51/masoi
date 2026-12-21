@@ -15,6 +15,7 @@
 
 #include "../common/config.h"
 #include "../common/protocol.h"
+#include "logger.h"
 #include "net.h"
 
 typedef struct {
@@ -33,6 +34,7 @@ static int             g_wakeup_fd = -1;   /* dau doc self-pipe (main.c) */
 static int             g_spare_fd = -1;    /* fd du phong cho EMFILE/ENFILE */
 static net_line_fn     g_on_line;
 static net_toolong_fn  g_on_too_long;
+static net_conn_fn     g_on_open, g_on_close;
 
 static int valid_cid(int cid) { return cid >= 0 && cid < MAX_CLIENTS; }
 
@@ -96,8 +98,7 @@ static int outq_reserve(int cid, size_t msg, size_t extra)
 {
     Conn *c = &g_conns[cid];
     if (msg > OUTQ_LIMIT - c->out_len) {   /* out_len <= OUTQ_LIMIT luon dung */
-        printf("drop slow client %s\n", c->peer);
-        fflush(stdout);
+        log_event(c->peer, NULL, "DROP_SLOW", "outq=%zu", c->out_len);
         c->no_flush = 1;
         net_close(cid);
         return -1;
@@ -148,7 +149,15 @@ int net_sendf(int cid, const char *fmt, ...)
 
 void net_close(int cid)
 {
-    if (valid_cid(cid) && g_conns[cid].fd >= 0) g_conns[cid].closing = 1;
+    if (!valid_cid(cid) || g_conns[cid].fd < 0 || g_conns[cid].closing) return;
+    g_conns[cid].closing = 1;
+    if (g_on_close) g_on_close(cid);   /* dung 1 lan: luc closing 0 -> 1 */
+}
+
+void net_set_hooks(net_conn_fn on_open, net_conn_fn on_close)
+{
+    g_on_open = on_open;
+    g_on_close = on_close;
 }
 
 int net_is_open(int cid)
@@ -219,6 +228,7 @@ static void accept_all(void)
         char ip[INET_ADDRSTRLEN] = "?";
         inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
         snprintf(c->peer, sizeof c->peer, "%s:%u", ip, (unsigned)ntohs(a.sin_port));
+        if (g_on_open) g_on_open(cid);
     }
 }
 
