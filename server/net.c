@@ -1,9 +1,10 @@
 /* Vong poll 1 luong: accept, doc (toi da READ_BUDGET / ket noi / vong),
- * ghi khi POLLOUT, dong tre o cuoi vong. */
+ * ghi khi POLLOUT, dong tre o cuoi vong (gui not 1 lan roi moi close). */
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,7 @@
 typedef struct {
     int     fd;          /* -1 = slot trong */
     int     closing;     /* da danh dau dong, cho cuoi vong */
+    int     no_flush;    /* bi ngat vi hang doi ra day: khong gui not */
     char    peer[48];
     LineBuf in;
     char   *out;
@@ -27,6 +29,8 @@ typedef struct {
 
 static Conn            g_conns[MAX_CLIENTS];
 static int             g_listen_fd = -1;
+static int             g_wakeup_fd = -1;   /* dau doc self-pipe (main.c) */
+static int             g_spare_fd = -1;    /* fd du phong cho EMFILE/ENFILE */
 static net_line_fn     g_on_line;
 static net_toolong_fn  g_on_too_long;
 
@@ -36,6 +40,7 @@ static void slot_reset(Conn *c)
 {
     c->fd = -1;
     c->closing = 0;
+    c->no_flush = 0;
     c->peer[0] = '\0';
     lb_init(&c->in);
     c->out = NULL;
@@ -76,17 +81,36 @@ void net_init(int listen_fd, net_line_fn on_line, net_toolong_fn on_too_long)
     g_on_line = on_line;
     g_on_too_long = on_too_long;
     for (int i = 0; i < MAX_CLIENTS; i++) slot_reset(&g_conns[i]);
+    if (g_spare_fd < 0) g_spare_fd = open("/dev/null", O_RDONLY);
+}
+
+void net_set_wakeup_fd(int fd)
+{
+    g_wakeup_fd = fd;
 }
 
 /* ---- hang doi ra ---- */
-static int outq_reserve(Conn *c, size_t extra)
+/* Dam bao con cho cho 'msg' byte thong diep (+ 'extra' byte tam).
+ * Vuot OUTQ_LIMIT -> ngat client (khong gui not); het bo nho -> ngat. Tra -1 khi ngat. */
+static int outq_reserve(int cid, size_t msg, size_t extra)
 {
-    size_t need = c->out_len + extra;
+    Conn *c = &g_conns[cid];
+    if (msg > OUTQ_LIMIT - c->out_len) {   /* out_len <= OUTQ_LIMIT luon dung */
+        printf("drop slow client %s\n", c->peer);
+        fflush(stdout);
+        c->no_flush = 1;
+        net_close(cid);
+        return -1;
+    }
+    size_t need = c->out_len + msg + extra;   /* <= OUTQ_LIMIT + extra, khong tran */
     if (need <= c->out_cap) return 0;
     size_t cap = c->out_cap ? c->out_cap : 1024;
-    while (cap < need) cap *= 2;
+    while (cap < need) cap = cap > SIZE_MAX / 2 ? need : cap * 2;
     char *p = realloc(c->out, cap);
-    if (p == NULL) return -1;
+    if (p == NULL) {
+        net_close(cid);
+        return -1;
+    }
     c->out = p;
     c->out_cap = cap;
     return 0;
@@ -97,7 +121,7 @@ int net_send_line(int cid, const char *line)
     if (!net_is_open(cid) || line == NULL) return -1;
     Conn *c = &g_conns[cid];
     size_t len = strlen(line);
-    if (outq_reserve(c, len + 1) < 0) return -1;
+    if (len >= SIZE_MAX - 1 || outq_reserve(cid, len + 1, 0) < 0) return -1;
     memcpy(c->out + c->out_len, line, len);
     c->out[c->out_len + len] = '\n';
     c->out_len += len + 1;
@@ -113,7 +137,7 @@ int net_sendf(int cid, const char *fmt, ...)
     int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
     /* +2: '\n' va '\0' cua vsnprintf */
-    if (n < 0 || outq_reserve(c, (size_t)n + 2) < 0) return -1;
+    if (n < 0 || outq_reserve(cid, (size_t)n + 1, 1) < 0) return -1;
     va_start(ap, fmt);
     vsnprintf(c->out + c->out_len, (size_t)n + 1, fmt, ap);
     va_end(ap);
@@ -146,6 +170,29 @@ static int free_slot(void)
     return -1;
 }
 
+/* Het slot: bao 1 lan (khong chan) roi dong ngay; chua co slot nen khong dong tre. */
+static void reject_full(int fd)
+{
+    char msg[64];
+    int n = snprintf(msg, sizeof msg, "ERR|%s|%s|Server day\n", PROTO_NO_CMD, E_SERVER_FULL);
+    if (n > 0 && (size_t)n < sizeof msg)
+        (void)send(fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT);
+    close(fd);
+}
+
+/* EMFILE/ENFILE: nha fd du phong, accept roi dong ngay ket noi do, lay lai
+ * fd du phong. Tranh poll quay 100% CPU vi listen fd luon san sang doc.
+ * Tra 1 neu da bo duoc 1 ket noi (thu accept tiep), 0 neu khong. */
+static int shed_one_conn(void)
+{
+    if (g_spare_fd < 0) return 0;
+    close(g_spare_fd);
+    int fd = accept(g_listen_fd, NULL, NULL);
+    if (fd >= 0) close(fd);
+    g_spare_fd = open("/dev/null", O_RDONLY);
+    return fd >= 0;
+}
+
 static void accept_all(void)
 {
     for (;;) {
@@ -154,11 +201,16 @@ static void accept_all(void)
         int fd = accept(g_listen_fd, (struct sockaddr *)&a, &al);
         if (fd < 0) {
             if (errno == EINTR || errno == ECONNABORTED) continue;
-            return;   /* EAGAIN hoac loi khac (EMFILE...): thu lai vong sau */
+            if ((errno == EMFILE || errno == ENFILE) && shed_one_conn()) continue;
+            return;   /* EAGAIN hoac loi khac: thu lai vong sau */
         }
         int cid = free_slot();
-        if (cid < 0 || set_nonblock(fd) < 0) {
-            close(fd);   /* TODO buoc 1 task 4: tra SERVER_FULL */
+        if (cid < 0) {
+            reject_full(fd);
+            continue;
+        }
+        if (set_nonblock(fd) < 0) {
+            close(fd);
             continue;
         }
         Conn *c = &g_conns[cid];
@@ -221,44 +273,98 @@ static void handle_write(int cid)
     }
 }
 
+#define DRAIN_LIMIT (64 * 1024)
+
+/* Dong 1 ket noi: gui not hang doi ra (1 lan, khong chan), SHUT_WR, doc bo
+ * phan vao con lai (co gioi han) de close() khong sinh RST lam mat du lieu vua gui. */
+static void conn_finish(Conn *c)
+{
+    if (!c->no_flush) {
+        if (c->out_len > 0)
+            (void)send(c->fd, c->out, c->out_len, MSG_NOSIGNAL | MSG_DONTWAIT);
+        shutdown(c->fd, SHUT_WR);
+        char buf[4096];
+        size_t total = 0;
+        while (total < DRAIN_LIMIT) {
+            ssize_t r = recv(c->fd, buf, sizeof buf, MSG_DONTWAIT);
+            if (r > 0) { total += (size_t)r; continue; }
+            if (r < 0 && errno == EINTR) continue;
+            break;   /* EOF, EAGAIN hoac loi */
+        }
+    }
+    close(c->fd);
+    free(c->out);
+    slot_reset(c);
+}
+
 static void reap_closed(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) {
         Conn *c = &g_conns[i];
-        if (c->fd >= 0 && c->closing) {
-            close(c->fd);
-            free(c->out);
-            slot_reset(c);
-        }
+        if (c->fd >= 0 && c->closing) conn_finish(c);
     }
+}
+
+/* Doc het byte trong self-pipe; chi de danh thuc poll. */
+static void drain_wakeup(void)
+{
+    char buf[64];
+    for (;;) {
+        ssize_t r = read(g_wakeup_fd, buf, sizeof buf);
+        if (r > 0) continue;
+        if (r < 0 && errno == EINTR) continue;
+        return;
+    }
+}
+
+#define PCID_LISTEN (-1)
+#define PCID_WAKEUP (-2)
+static struct pollfd g_pfd[MAX_CLIENTS + 2];
+static int           g_pcid[MAX_CLIENTS + 2];
+
+static int build_pollset(void)
+{
+    int n = 0;
+    g_pfd[n].fd = g_listen_fd;
+    g_pfd[n].events = POLLIN;
+    g_pcid[n++] = PCID_LISTEN;
+    if (g_wakeup_fd >= 0) {
+        g_pfd[n].fd = g_wakeup_fd;
+        g_pfd[n].events = POLLIN;
+        g_pcid[n++] = PCID_WAKEUP;
+    }
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        Conn *c = &g_conns[i];
+        if (c->fd < 0 || c->closing) continue;
+        g_pfd[n].fd = c->fd;
+        g_pfd[n].events = (short)(POLLIN | (c->out_len > 0 ? POLLOUT : 0));
+        g_pcid[n++] = i;
+    }
+    return n;
 }
 
 int net_poll_once(int timeout_ms)
 {
-    static struct pollfd pfd[MAX_CLIENTS + 1];
-    static int pcid[MAX_CLIENTS + 1];
-    int n = 0;
-    pfd[n].fd = g_listen_fd;
-    pfd[n].events = POLLIN;
-    pcid[n++] = -1;
-    for (int i = 0; i < MAX_CLIENTS; i++) {
-        Conn *c = &g_conns[i];
-        if (c->fd < 0 || c->closing) continue;
-        pfd[n].fd = c->fd;
-        pfd[n].events = (short)(POLLIN | (c->out_len > 0 ? POLLOUT : 0));
-        pcid[n++] = i;
-    }
-
-    int r = poll(pfd, (nfds_t)n, timeout_ms);
+    int n = build_pollset();
+    int r = poll(g_pfd, (nfds_t)n, timeout_ms);
     if (r < 0) {
+        int e = errno;
         reap_closed();
-        return errno == EINTR ? 0 : -1;
+        errno = e;
+        return e == EINTR ? 0 : -1;
     }
 
-    if (pfd[0].revents & POLLIN) accept_all();
-    for (int k = 1; k < n; k++) {
-        int cid = pcid[k];
-        short ev = pfd[k].revents;
+    for (int k = 0; k < n; k++) {
+        int cid = g_pcid[k];
+        short ev = g_pfd[k].revents;
+        if (cid == PCID_LISTEN) {
+            if (ev & POLLIN) accept_all();
+            continue;
+        }
+        if (cid == PCID_WAKEUP) {
+            if (ev & POLLIN) drain_wakeup();
+            continue;
+        }
         if (ev & POLLIN) handle_read(cid);
         else if (ev & (POLLERR | POLLHUP | POLLNVAL)) net_close(cid);
         if ((ev & POLLOUT) && !g_conns[cid].closing) handle_write(cid);
@@ -271,10 +377,11 @@ void net_shutdown(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) {
         Conn *c = &g_conns[i];
-        if (c->fd >= 0) close(c->fd);
-        free(c->out);
-        slot_reset(c);
+        if (c->fd >= 0) conn_finish(c);   /* gui not nhu dong binh thuong */
     }
     if (g_listen_fd >= 0) close(g_listen_fd);
     g_listen_fd = -1;
+    if (g_spare_fd >= 0) close(g_spare_fd);
+    g_spare_fd = -1;
+    g_wakeup_fd = -1;   /* fd cua main.c, main.c tu dong */
 }

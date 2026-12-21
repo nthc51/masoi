@@ -42,6 +42,9 @@ static void on_line(int cid, char *line)
         g_bye_cid = cid;
         net_close(cid);
         g_send_after_close = net_send_line(cid, "X");
+    } else if (strcmp(line, "QUIT") == 0) {
+        net_send_line(cid, "BYE");   /* xep hang roi dong ngay: phai duoc gui not */
+        net_close(cid);
     }
 }
 
@@ -102,6 +105,30 @@ static void test_close_mid_batch(void)
     close(c);
 }
 
+/* Dong ngay sau khi xep hang: du lieu van toi client roi moi EOF.
+ * Client cung gui them du lieu chua doc (server phai xa, khong RST). */
+static void test_flush_on_close(void)
+{
+    rec_reset();
+    int c = connect_client();
+    const char *msg = "QUIT\nPING\nPING\n";
+    CHECK(send(c, msg, strlen(msg), 0) == (ssize_t)strlen(msg));
+    rounds(3);
+    CHECK(g_nrec == 1 && strcmp(g_rec[0], "QUIT") == 0);
+
+    char b[64];
+    size_t got = 0;
+    for (;;) {
+        ssize_t r = recv(c, b + got, sizeof b - 1 - got, 0);
+        if (r <= 0) { CHECK(r == 0); break; }   /* EOF sach, khong reset */
+        got += (size_t)r;
+        if (got >= sizeof b - 1) break;
+    }
+    b[got] = '\0';
+    CHECK(strcmp(b, "BYE\n") == 0);
+    close(c);
+}
+
 static void test_slot_reuse(void)
 {
     rec_reset();
@@ -112,9 +139,23 @@ static void test_slot_reuse(void)
     CHECK(g_last_cid >= 0);
     CHECK(g_last_cid >= 0 && net_peer(g_last_cid) != NULL);
     CHECK(g_last_cid >= 0 && net_is_open(g_last_cid) == 1);
+    int old_cid = g_last_cid;
     close(c);
     rounds(2);   /* server thay EOF va don slot */
-    CHECK(g_last_cid >= 0 && net_peer(g_last_cid) == NULL);
+    CHECK(old_cid >= 0 && net_peer(old_cid) == NULL);
+
+    /* ket noi moi phai nhan lai dung slot vua giai phong (slot trong thap nhat) */
+    rec_reset();
+    int c2 = connect_client();
+    CHECK(send(c2, "PING\n", 5, 0) == 5);
+    rounds(3);
+    CHECK(g_nrec == 1);
+    CHECK(g_last_cid == old_cid);
+    if (g_last_cid != old_cid) printf("  new cid %d, old cid %d\n", g_last_cid, old_cid);
+    CHECK(net_is_open(old_cid) == 1);
+    close(c2);
+    rounds(2);
+    CHECK(net_peer(old_cid) == NULL);
 }
 
 #define BUDGET_TOTAL 200000
@@ -169,6 +210,7 @@ int main(void)
     net_init(lfd, on_line, on_too_long);
 
     test_close_mid_batch();
+    test_flush_on_close();
     test_slot_reuse();
     test_read_budget();
 

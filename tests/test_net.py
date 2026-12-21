@@ -11,9 +11,11 @@ import select
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 SLOW = float(os.environ.get("WW_TEST_SLOW", "1"))
@@ -172,6 +174,127 @@ def test_crlf(srv):
     expect(got == "OK|PING|PONG", got)
 
 
+def wait_eof(sock, timeout):
+    """Doc xa den EOF hoac reset. True neu thay dong trong 'timeout' s."""
+    deadline = time.monotonic() + timeout
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        sock.settimeout(left)
+        try:
+            if not sock.recv(65536):
+                return True
+        except socket.timeout:
+            return False
+        except OSError:   # ConnectionReset...
+            return True
+
+
+def test_half_close(srv):
+    b = Bot(srv.port)
+    b.send_raw(b"PING\n")
+    b.sock.shutdown(socket.SHUT_WR)
+    got = b.line()
+    eof = wait_eof(b.sock, 2 * SLOW)
+    b.close()
+    expect(got == "OK|PING|PONG", got)
+    expect(eof, "khong thay EOF sau khi nua dong")
+
+
+SLOW_PINGS = 1000000
+
+
+def _flood(sock, stop):
+    """Gui PING x SLOW_PINGS; dung khi server ngat (BrokenPipe/Reset) hoac stop."""
+    per = 10000
+    chunk = b"PING\n" * per
+    sent = 0
+    try:
+        while sent < SLOW_PINGS and not stop.is_set():
+            sock.sendall(chunk)
+            sent += per
+    except OSError:
+        pass
+
+
+def test_slow_reader(srv):
+    slow = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    slow.settimeout(5 * SLOW)
+    slow.connect(("127.0.0.1", srv.port))
+    fast = Bot(srv.port)
+    stop = threading.Event()
+    th = threading.Thread(target=_flood, args=(slow, stop), daemon=True)
+    th.start()
+    try:
+        worst = 0.0
+        for i in range(40):
+            t0 = time.monotonic()
+            fast.send_raw(b"PING\n")
+            got = fast.line(0.5)
+            worst = max(worst, time.monotonic() - t0)
+            expect(got == "OK|PING|PONG", "fast lan %d: %r" % (i, got))
+            time.sleep(0.05)
+        expect(worst < 0.5 * SLOW, "fast cham: %.3f s" % worst)
+        th.join(10 * SLOW)
+        expect(not th.is_alive(), "server khong ngat client khong doc")
+        expect(wait_eof(slow, 5 * SLOW), "socket slow khong bi server dong")
+    finally:
+        stop.set()
+        try:
+            slow.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        slow.close()
+        th.join(5 * SLOW)
+        fast.close()
+
+
+def test_abrupt_close_server_survives(srv):
+    b = Bot(srv.port)
+    try:
+        b.send_raw(b"PING\n" * 50000)
+    except OSError:
+        pass
+    b.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    b.close()   # RST
+    time.sleep(0.3 * SLOW)
+    c = Bot(srv.port)
+    c.send_raw(b"PING\n")
+    got = c.line()
+    c.close()
+    expect(got == "OK|PING|PONG", got)
+    expect(srv.proc.poll() is None, "server da chet")
+
+
+def test_server_full(srv):
+    time.sleep(0.2 * SLOW)   # cho server don ket noi cua cac test truoc
+    bots = []
+    try:
+        for i in range(200):
+            b = Bot(srv.port)
+            bots.append(b)
+            b.send_raw(b"PING\n")
+            got = b.line()
+            expect(got == "OK|PING|PONG", "bot %d: %r" % (i, got))
+        extra = Bot(srv.port)
+        bots.append(extra)
+        got = extra.line()
+        expect(got is not None and got.startswith("ERR|-|SERVER_FULL|"), got)
+        expect(wait_eof(extra.sock, 2 * SLOW), "ket noi thu 201 khong bi dong")
+        bots[0].close()
+        time.sleep(0.2 * SLOW)
+        again = Bot(srv.port)
+        bots.append(again)
+        again.send_raw(b"PING\n")
+        got = again.line()
+        expect(got == "OK|PING|PONG", "sau khi giai phong slot: %r" % got)
+    finally:
+        for b in bots:
+            b.close()
+
+
 def test_server_exit_code(srv):
     rc = srv.stop()
     expect(rc == 0, "ma thoat server = %r" % rc)
@@ -185,6 +308,10 @@ TESTS = [
     test_unknown_cmd,
     test_bad_fields,
     test_crlf,
+    test_half_close,
+    test_slow_reader,
+    test_abrupt_close_server_survives,
+    test_server_full,
     test_server_exit_code,   # phai o cuoi: dung server
 ]
 

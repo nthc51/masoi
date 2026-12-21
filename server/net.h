@@ -9,10 +9,17 @@ typedef void (*net_toolong_fn)(int cid);
 
 int  net_listen(int port);                  /* socket non-blocking, SO_REUSEADDR; -1 neu loi */
 void net_init(int listen_fd, net_line_fn on_line, net_toolong_fn on_too_long);
+/* fd (non-blocking) duoc poll cung; khi doc duoc thi chi xa het byte (dung de
+ * danh thuc poll, vd self-pipe cua signal). -1 = khong dung. Nguoi goi tu close(). */
+void net_set_wakeup_fd(int fd);
 int  net_poll_once(int timeout_ms);         /* 1 vong poll; -1 neu poll loi (khong phai EINTR) */
-int  net_send_line(int cid, const char *line);  /* them line + "\n"; -1 neu cid dang dong/da dong */
+/* Them line + "\n" vao hang doi ra. -1 neu cid dang dong/da dong; neu hang doi
+ * vuot OUTQ_LIMIT (client khong doc) hoac het bo nho -> net_close(cid) va tra -1. */
+int  net_send_line(int cid, const char *line);
 int  net_sendf(int cid, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-void net_close(int cid);                    /* chi danh dau; close() o cuoi vong poll */
+/* Chi danh dau; cuoi vong poll moi gui not hang doi ra (1 lan, khong chan),
+ * SHUT_WR, xa bo dem vao roi close(). */
+void net_close(int cid);
 int  net_is_open(int cid);                  /* 1 neu slot dang dung va chua bi danh dau dong */
 const char *net_peer(int cid);              /* "ip:port"; NULL neu slot trong */
 void net_shutdown(void);                    /* dong het fd, giai phong bo dem */

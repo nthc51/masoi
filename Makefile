@@ -16,7 +16,7 @@ TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
-.PHONY: all server client test clean
+.PHONY: all server client test valgrind clean
 
 # Task 5 se them bin/client vao day
 all: $(BIN)/server $(TEST_BINS)
@@ -44,6 +44,12 @@ test: $(BIN)/server $(TEST_BINS)
 	./$(BIN)/test_protocol
 	./$(BIN)/test_net_close
 	python3 tests/test_net.py $(BIN)/server
+
+VG = valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=1 -q
+valgrind: all bin/test_protocol bin/test_net_close
+	$(VG) bin/test_protocol
+	$(VG) bin/test_net_close
+	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 
 clean:
 	rm -rf $(BIN)
