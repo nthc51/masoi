@@ -1,0 +1,11 @@
+# build output
+*.o
+*.d
+/bin/
+# du lieu chay
+/data/
+/logs/
+/downloads/
+# file nen goc cua code tham khao
+*.zip
+__pycache__/
