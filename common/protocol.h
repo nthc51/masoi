@@ -23,4 +23,38 @@ void   lb_init(LineBuf *lb);
 /* Tra ve so byte da tieu thu (< n neu fn yeu cau dung). */
 size_t lb_feed(LineBuf *lb, const char *data, size_t n, line_fn fn, void *ctx);
 
+/* ---- Tach truong ---- */
+#define PROTO_MAX_FIELDS 8
+/* Tach tai cho theo '|'. Chi tach toi da max_fields truong;
+ * truong cuoi lay het phan con lai (co the chua '|'). Tra ve so truong
+ * (0 neu line NULL hoac max_fields < 1). */
+int proto_split(char *line, char **fields, int max_fields);
+
+/* ---- Bang lenh client -> server (khai bao MOT lan) ----
+ * X(TEN, so_truong_toi_thieu, so_truong_toi_da); so truong KHONG tinh ten lenh.
+ * Buoc sau chi them dong vao day. */
+#define PROTO_COMMANDS(X) \
+    X(PING, 0, 0)
+
+typedef enum {
+#define X(n, a, b) CMD_##n,
+    PROTO_COMMANDS(X)
+#undef X
+    CMD__COUNT
+} CmdId;
+
+typedef struct { const char *name; int min_args; int max_args; } CmdInfo;
+/* NULL neu id ngoai khoang. */
+const CmdInfo *proto_cmd_info(CmdId id);
+/* Tra CmdId hoac -1; phan biet hoa thuong. */
+int proto_find_cmd(const char *name);
+
+/* Ma loi + ten phan hoi dung chung */
+#define E_UNKNOWN_CMD   "UNKNOWN_CMD"
+#define E_BAD_FIELDS    "BAD_FIELDS"
+#define E_LINE_TOO_LONG "LINE_TOO_LONG"
+#define E_SERVER_FULL   "SERVER_FULL"
+#define PROTO_NO_CMD    "-"      /* dung khi khong xac dinh duoc lenh */
+#define R_PONG          "PONG"
+
 #endif

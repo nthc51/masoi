@@ -194,6 +194,57 @@ static void test_lb_stop_too_long(void)
     free(s);
 }
 
+/* ---- proto_split + bang lenh ---- */
+static void test_split_basic(void)
+{
+    char line[] = "LOGIN|bob|secret"; char *f[PROTO_MAX_FIELDS];
+    CHECK(proto_split(line, f, PROTO_MAX_FIELDS) == 3);
+    CHECK(strcmp(f[0], "LOGIN") == 0 && strcmp(f[1], "bob") == 0 && strcmp(f[2], "secret") == 0);
+}
+
+static void test_split_rest(void)
+{
+    char line[] = "CHAT|a|b|c"; char *f[2];
+    CHECK(proto_split(line, f, 2) == 2);
+    CHECK(strcmp(f[0], "CHAT") == 0 && strcmp(f[1], "a|b|c") == 0);
+}
+
+static void test_split_empty_fields(void)
+{
+    char line[] = "PING||"; char *f[PROTO_MAX_FIELDS];
+    CHECK(proto_split(line, f, PROTO_MAX_FIELDS) == 3);
+    CHECK(strcmp(f[0], "PING") == 0 && f[1][0] == '\0' && f[2][0] == '\0');
+}
+
+static void test_split_no_sep(void)
+{
+    char line[] = "PING"; char *f[PROTO_MAX_FIELDS];
+    CHECK(proto_split(line, f, PROTO_MAX_FIELDS) == 1);
+    CHECK(strcmp(f[0], "PING") == 0);
+}
+
+static void test_split_edge(void)
+{
+    char line[] = "A|B"; char *f[2];
+    char empty[] = "";
+    CHECK(proto_split(NULL, f, 2) == 0);
+    CHECK(proto_split(line, f, 0) == 0);
+    CHECK(proto_split(empty, f, 2) == 1 && f[0][0] == '\0');
+    CHECK(proto_split(line, f, 1) == 1 && strcmp(f[0], "A|B") == 0);
+}
+
+static void test_find_cmd(void)
+{
+    CHECK(proto_find_cmd("PING") == CMD_PING);
+    CHECK(proto_find_cmd("ping") == -1);
+    CHECK(proto_find_cmd("") == -1);
+    CHECK(proto_find_cmd(NULL) == -1);
+    CHECK(proto_cmd_info(CMD_PING)->max_args == 0);
+    CHECK(proto_cmd_info(CMD_PING)->min_args == 0);
+    CHECK(strcmp(proto_cmd_info(CMD_PING)->name, "PING") == 0);
+    CHECK(proto_cmd_info((CmdId)CMD__COUNT) == NULL);
+}
+
 int main(void)
 {
     test_lb_crlf_boundary();
@@ -207,6 +258,12 @@ int main(void)
     test_lb_too_long_split();
     test_lb_partial_kept();
     test_lb_stop();
+    test_split_basic();
+    test_split_rest();
+    test_split_empty_fields();
+    test_split_no_sep();
+    test_split_edge();
+    test_find_cmd();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;

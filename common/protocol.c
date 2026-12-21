@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "protocol.h"
 
 void lb_init(LineBuf *lb)
@@ -41,4 +43,41 @@ size_t lb_feed(LineBuf *lb, const char *data, size_t n, line_fn fn, void *ctx)
         lb->buf[lb->len++] = c;
     }
     return n;
+}
+
+/* ---- tach truong + bang lenh ---- */
+int proto_split(char *line, char **fields, int max_fields)
+{
+    if (line == NULL || fields == NULL || max_fields < 1) return 0;
+    int n = 0;
+    char *p = line;
+    for (;;) {
+        fields[n++] = p;
+        if (n >= max_fields) break;      /* truong cuoi lay het phan con lai */
+        char *sep = strchr(p, '|');
+        if (sep == NULL) break;
+        *sep = '\0';
+        p = sep + 1;
+    }
+    return n;
+}
+
+static const CmdInfo g_cmds[CMD__COUNT] = {
+#define X(n, a, b) { #n, a, b },
+    PROTO_COMMANDS(X)
+#undef X
+};
+
+const CmdInfo *proto_cmd_info(CmdId id)
+{
+    if ((int)id < 0 || (int)id >= CMD__COUNT) return NULL;
+    return &g_cmds[id];
+}
+
+int proto_find_cmd(const char *name)
+{
+    if (name == NULL) return -1;
+    for (int i = 0; i < CMD__COUNT; i++)
+        if (strcmp(g_cmds[i].name, name) == 0) return i;
+    return -1;
 }
