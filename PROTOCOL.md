@@ -60,7 +60,7 @@ Ví dụ:
 
 ## 4. Lệnh
 
-Bảng lệnh là X-macro `PROTO_COMMANDS` trong `common/protocol.h`, dạng `X(TÊN, số_tham_số_tối_thiểu, số_tham_số_tối_đa, auth)`. Số tham số không tính tên lệnh.
+Bảng lệnh là X-macro `PROTO_COMMANDS` trong `common/protocol.h`, dạng `X(TÊN, số_tham_số_tối_thiểu, số_tham_số_tối_đa, auth, tail)`; `tail`=1 nghĩa là tham số cuối lấy hết phần còn lại của dòng (kể cả `|`). Số tham số không tính tên lệnh.
 
 | Lệnh | Tham số | Cần đăng nhập |
 |---|---|---|

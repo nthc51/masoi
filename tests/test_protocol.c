@@ -439,6 +439,7 @@ static void test_roles(void)
         if (id < 0) continue;
         const CmdInfo *ci = proto_cmd_info((CmdId)id);
         CHECK(ci->min_args == rc[i].min && ci->max_args == rc[i].max && ci->auth == 1);
+        CHECK(ci->tail == (strcmp(rc[i].n, "ROOM_CREATE") == 0));
     }
 }
 

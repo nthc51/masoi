@@ -77,7 +77,7 @@ def list_rooms(bot):
     expect(m, first)
     n = int(m.group(2))
     rows = [first]
-    for _ in range(max(0, int(m.group(1)) - 1 if n else 0)):
+    for _ in range(max(0, n - 1)):
         rows.append(bot.line())
     return rows
 
@@ -97,8 +97,20 @@ def t_create_list_info(srv):
     err(cmd(b, "ROOM_CREATE|a\x01b"), "ROOM_CREATE", "BAD_ROOM_NAME")
     err(cmd(b, "ROOM_CREATE|   "), "ROOM_CREATE", "BAD_ROOM_NAME")
     err(cmd(a, "ROOM_CREATE|Hai"), "ROOM_CREATE", "ALREADY_IN_ROOM")
+    err(cmd(b, "ROOM_LIST|x"), "ROOM_LIST", "BAD_FIELDS")   # lenh khong tail: du truong -> BAD_FIELDS
     a.close()
     b.close()
+
+
+def t_two_rooms_list(srv):
+    a, b, c = login(srv, "ann"), login(srv, "bob"), login(srv, "cid")
+    cmd(a, "ROOM_CREATE|Alpha")
+    cmd(b, "ROOM_CREATE|Beta")
+    eq(list_rooms(c), ["OK|ROOM_LIST|1/2|1|Alpha|ann|1/12|WAITING",
+                       "OK|ROOM_LIST|2/2|2|Beta|bob|1/12|WAITING"])
+    eq(cmd(c, "PING"), "OK|PING|PONG")   # khong con dong thua
+    for x in (a, b, c):
+        x.close()
 
 
 def t_leave_and_delete(srv):
@@ -140,6 +152,15 @@ def t_disconnect_leaves_room(srv):
     b.close()
 
 
+def t_cleanup_log_has_peer(srv):
+    a = login(srv, "ann")
+    cmd(a, "ROOM_CREATE|P")
+    a.close()
+    expect(srv.wait_log("ROOM_DELETE", 3 * SLOW), "thieu ROOM_DELETE")
+    for act in ("ROOM_LEAVE", "ROOM_DELETE"):
+        expect(count_log(srv, r"\[127\.0\.0\.1:\d+\] \[ann\] " + act) == 1, "log thieu peer: " + act)
+
+
 def t_logout_leaves_room(srv):
     a, b = login(srv, "ann"), login(srv, "bob")
     cmd(a, "ROOM_CREATE|P")
@@ -177,7 +198,7 @@ def t_room_log(srv):
     a.close()
 
 
-TESTS = [t_create_list_info, t_leave_and_delete, t_roleset, t_not_in_room,
+TESTS = [t_create_list_info, t_two_rooms_list, t_cleanup_log_has_peer, t_leave_and_delete, t_roleset, t_not_in_room,
          t_disconnect_leaves_room, t_logout_leaves_room, t_takeover_keeps_room, t_room_log]
 NAMES = {t: "test_" + t.__name__[2:] for t in TESTS}
 

@@ -105,12 +105,12 @@ int session_login(int cid, const char *user)
     if (old >= 0) {
         char oldname[USERNAME_MAX + 1];   /* giu ten truoc khi DROP_SLOW co the xoa phien */
         snprintf(oldname, sizeof oldname, "%s", g_user[old]);
+        g_taken[old] = 1;   /* truoc khi gui: DROP_SLOW ngay luc gui van la tiep quan */
         net_sendf(old, "EVT|%s|Tai khoan vua dang nhap tu noi khac", EV_KICKED);
         const char *np = net_peer(cid);
         log_event(net_peer(old), oldname, "KICK_OLD_SESSION", "boi %s", np ? np : "-");
         /* hook on_close log DISCONNECT va xoa phien; net.c khong xu ly them
          * dong nao cua 'old' sau khi da danh dau dong */
-        g_taken[old] = 1;
         net_close(old);
         g_taken[old] = 0;
         g_user[old][0] = '\0';

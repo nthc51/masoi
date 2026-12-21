@@ -20,7 +20,10 @@ LDLIBS_CRYPT = -lcrypt
 
 TEST_ROOM_SRCS      = tests/test_room.c server/room.c common/protocol.c
 
-TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close $(BIN)/test_account $(BIN)/test_room
+TEST_TAKEOVER_SRCS = tests/test_session_takeover.c server/net.c server/session.c server/logger.c $(COMMON_SRCS)
+
+TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close $(BIN)/test_account $(BIN)/test_room \
+            $(BIN)/test_session_takeover
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
@@ -51,6 +54,10 @@ $(BIN)/test_account: $(call objs,$(TEST_ACCOUNT_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS) $(LDLIBS_CRYPT)
 
+$(BIN)/test_session_takeover: $(call objs,$(TEST_TAKEOVER_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+
 $(BIN)/test_room: $(call objs,$(TEST_ROOM_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
@@ -64,6 +71,7 @@ test: all
 	./$(BIN)/test_net_close
 	./$(BIN)/test_account
 	./$(BIN)/test_room
+	./$(BIN)/test_session_takeover
 	python3 tests/test_net.py $(BIN)/server
 	python3 tests/test_session.py $(BIN)/server
 	python3 tests/test_room.py $(BIN)/server
@@ -76,6 +84,7 @@ valgrind: all
 	$(VG) bin/test_net_close
 	$(VG) bin/test_account
 	$(VG) bin/test_room
+	$(VG) bin/test_session_takeover
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server

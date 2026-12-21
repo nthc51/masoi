@@ -31,39 +31,39 @@ size_t lb_feed(LineBuf *lb, const char *data, size_t n, line_fn fn, void *ctx);
 int proto_split(char *line, char **fields, int max_fields);
 
 /* ---- Bang lenh client -> server (khai bao MOT lan) ----
- * X(TEN, so_truong_toi_thieu, so_truong_toi_da, auth); so truong KHONG tinh
+ * X(TEN, so_truong_toi_thieu, so_truong_toi_da, auth, tail); so truong KHONG tinh
  * ten lenh; auth = 1 neu can dang nhap. Buoc sau chi them dong vao day. */
 #define PROTO_COMMANDS(X) \
-    X(PING,        0, 0, 0) \
-    X(REGISTER,    2, 2, 0) \
-    X(LOGIN,       2, 2, 0) \
-    X(LOGOUT,      0, 0, 1) \
-    X(CHPASS,      2, 2, 1) \
-    X(PROFILE,     0, 1, 1) \
-    X(LEADERBOARD, 0, 0, 1) \
-    X(ONLINE,      0, 0, 1) \
-    X(ROOM_CREATE,   1, 1, 1) \
-    X(ROOM_LIST,     0, 0, 1) \
-    X(ROOM_INFO,     0, 0, 1) \
-    X(ROOM_LEAVE,    0, 0, 1) \
-    X(JOIN_REQ,      1, 1, 1) \
-    X(JOIN_CANCEL,   0, 0, 1) \
-    X(JOIN_ACCEPT,   1, 1, 1) \
-    X(JOIN_REJECT,   1, 1, 1) \
-    X(INVITE,        1, 1, 1) \
-    X(INVITE_ACCEPT, 1, 1, 1) \
-    X(INVITE_REJECT, 1, 1, 1) \
-    X(KICK,          1, 1, 1) \
-    X(ROLESET,       2, 2, 1)
+    X(PING,        0, 0, 0, 0) \
+    X(REGISTER,    2, 2, 0, 0) \
+    X(LOGIN,       2, 2, 0, 0) \
+    X(LOGOUT,      0, 0, 1, 0) \
+    X(CHPASS,      2, 2, 1, 0) \
+    X(PROFILE,     0, 1, 1, 0) \
+    X(LEADERBOARD, 0, 0, 1, 0) \
+    X(ONLINE,      0, 0, 1, 0) \
+    X(ROOM_CREATE,   1, 1, 1, 1) \
+    X(ROOM_LIST,     0, 0, 1, 0) \
+    X(ROOM_INFO,     0, 0, 1, 0) \
+    X(ROOM_LEAVE,    0, 0, 1, 0) \
+    X(JOIN_REQ,      1, 1, 1, 0) \
+    X(JOIN_CANCEL,   0, 0, 1, 0) \
+    X(JOIN_ACCEPT,   1, 1, 1, 0) \
+    X(JOIN_REJECT,   1, 1, 1, 0) \
+    X(INVITE,        1, 1, 1, 0) \
+    X(INVITE_ACCEPT, 1, 1, 1, 0) \
+    X(INVITE_REJECT, 1, 1, 1, 0) \
+    X(KICK,          1, 1, 1, 0) \
+    X(ROLESET,       2, 2, 1, 0)
 
 typedef enum {
-#define X(n, a, b, c) CMD_##n,
+#define X(n, a, b, c, d) CMD_##n,
     PROTO_COMMANDS(X)
 #undef X
     CMD__COUNT
 } CmdId;
 
-typedef struct { const char *name; int min_args; int max_args; int auth; } CmdInfo;
+typedef struct { const char *name; int min_args; int max_args; int auth; int tail; } CmdInfo;
 /* NULL neu id ngoai khoang. */
 const CmdInfo *proto_cmd_info(CmdId id);
 /* Tra CmdId hoac -1; phan biet hoa thuong. */

@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 #include <strings.h>
 
 #include "../common/config.h"
@@ -20,17 +21,24 @@ static void on_notify(const char *user, const char *line)
     if (cid >= 0) net_send_line(cid, line);
 }
 
+/* phien dang ket thuc (da bi go khoi bang phien) van con peer de ghi log */
+static int g_end_cid = -1;
+static char g_end_user[USERNAME_MAX + 1];
+
 static void on_log(const char *user, const char *action, const char *detail)
 {
     int cid = session_find(user);
+    if (cid < 0 && g_end_cid >= 0 && strcasecmp(user, g_end_user) == 0) cid = g_end_cid;
     log_event(cid >= 0 ? net_peer(cid) : NULL, user, action, "%s", detail);
 }
 
 /* phien ket thuc that (LOGOUT / mat ket noi): roi phong */
 static void on_session_end(int cid, const char *user)
 {
-    (void)cid;
+    g_end_cid = cid;
+    snprintf(g_end_user, sizeof g_end_user, "%s", user);
     room_user_gone(user);
+    g_end_cid = -1;
 }
 
 /* phien moi dang nhap xong: gui lai trang thai phong */

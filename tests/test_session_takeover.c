@@ -1,0 +1,110 @@
+/* Test tiep quan khi phien cu day hang doi (DROP_SLOW ngay luc gui KICKED):
+ * on_end KHONG duoc goi cho phien bi tiep quan. Xac dinh, khong qua mang that
+ * (hang doi ra chi duoc xa o cuoi vong poll). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "../common/config.h"
+#include "../server/net.h"
+#include "../server/session.h"
+
+static int g_checks, g_fails;
+#define CHECK(cond) do { \
+        g_checks++; \
+        if (!(cond)) { g_fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+static int g_last_cid = -1, g_end_calls, g_filled_open = -1;
+
+static void on_end(int cid, const char *user)
+{
+    (void)cid;
+    (void)user;
+    g_end_calls++;
+}
+
+static void fill_queue(int cid)
+{
+    static char big[1024];
+    memset(big, 'x', sizeof big);
+    big[1000] = '\0';
+    for (int i = 0; i < 261; i++) {            /* 261 * 1001 = 261261 byte */
+        net_send_line(cid, big);
+    }
+    big[838] = '\0';                           /* them 839 byte: con 44 < KICKED (47) */
+    net_send_line(cid, big);
+    g_filled_open = net_is_open(cid);
+}
+
+static void on_line(int cid, char *line)
+{
+    g_last_cid = cid;
+    if (strncmp(line, "LOGIN ", 6) == 0) {
+        session_login(cid, line + 6);
+    } else if (strncmp(line, "KICKME ", 7) == 0) {
+        fill_queue(cid);
+        session_login(atoi(line + 7), "ann");
+    }
+}
+
+static void on_too_long(int cid) { (void)cid; }
+
+static int connect_client(int port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { perror("connect"); exit(2); }
+    return fd;
+}
+
+static void rounds(int n) { for (int i = 0; i < n; i++) net_poll_once(100); }
+
+int main(void)
+{
+    int lfd = net_listen(0);
+    if (lfd < 0) { perror("net_listen"); return 2; }
+    struct sockaddr_in sa;
+    socklen_t sl = sizeof sa;
+    if (getsockname(lfd, (struct sockaddr *)&sa, &sl) < 0) return 2;
+    int port = ntohs(sa.sin_port);
+    session_init();
+    session_set_hooks(on_end, NULL);
+    net_init(lfd, on_line, on_too_long);
+    net_set_hooks(session_on_open, session_on_close);
+
+    int fa = connect_client(port), fb = connect_client(port);
+    CHECK(send(fa, "LOGIN ann\n", 10, 0) == 10);
+    rounds(2);
+    int ca = g_last_cid;
+    CHECK(send(fb, "HELLO\n", 6, 0) == 6);
+    rounds(2);
+    int cb = g_last_cid;
+    CHECK(ca >= 0 && cb >= 0 && ca != cb);
+    CHECK(session_find("ann") == ca);
+
+    char cmd[32];
+    int n = snprintf(cmd, sizeof cmd, "KICKME %d\n", cb);
+    CHECK(send(fa, cmd, (size_t)n, 0) == n);
+    rounds(3);
+    CHECK(g_filled_open == 1);                 /* hang doi day nhung chua bi ngat */
+    CHECK(session_find("ann") == cb);
+    CHECK(g_end_calls == 0);                   /* tiep quan, khong phai roi phong */
+
+    session_logout(cb);                        /* ket thuc that: on_end dung 1 lan */
+    CHECK(g_end_calls == 1);
+
+    close(fa);
+    close(fb);
+    net_shutdown();
+    printf("test_session_takeover: %d/%d PASS\n", g_checks - g_fails, g_checks);
+    return g_fails ? 1 : 0;
+}
