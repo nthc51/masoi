@@ -41,7 +41,20 @@ int proto_split(char *line, char **fields, int max_fields);
     X(CHPASS,      2, 2, 1) \
     X(PROFILE,     0, 1, 1) \
     X(LEADERBOARD, 0, 0, 1) \
-    X(ONLINE,      0, 0, 1)
+    X(ONLINE,      0, 0, 1) \
+    X(ROOM_CREATE,   1, 1, 1) \
+    X(ROOM_LIST,     0, 0, 1) \
+    X(ROOM_INFO,     0, 0, 1) \
+    X(ROOM_LEAVE,    0, 0, 1) \
+    X(JOIN_REQ,      1, 1, 1) \
+    X(JOIN_CANCEL,   0, 0, 1) \
+    X(JOIN_ACCEPT,   1, 1, 1) \
+    X(JOIN_REJECT,   1, 1, 1) \
+    X(INVITE,        1, 1, 1) \
+    X(INVITE_ACCEPT, 1, 1, 1) \
+    X(INVITE_REJECT, 1, 1, 1) \
+    X(KICK,          1, 1, 1) \
+    X(ROLESET,       2, 2, 1)
 
 typedef enum {
 #define X(n, a, b, c) CMD_##n,
@@ -78,5 +91,65 @@ int proto_find_cmd(const char *name);
 
 /* Su kien server day (EVT|<LOAI>|...) */
 #define EV_KICKED           "KICKED"
+
+/* Ma loi phong (buoc 3) */
+#define E_NOT_IN_ROOM       "NOT_IN_ROOM"
+#define E_ALREADY_IN_ROOM   "ALREADY_IN_ROOM"
+#define E_NO_SUCH_ROOM      "NO_SUCH_ROOM"
+#define E_ROOM_FULL         "ROOM_FULL"
+#define E_ROOM_PLAYING      "ROOM_PLAYING"
+#define E_NOT_OWNER         "NOT_OWNER"
+#define E_BAD_ROOM_NAME     "BAD_ROOM_NAME"
+#define E_REQUEST_PENDING   "REQUEST_PENDING"
+#define E_NO_REQUEST        "NO_REQUEST"
+#define E_NO_INVITE         "NO_INVITE"
+#define E_ALREADY_INVITED   "ALREADY_INVITED"
+#define E_USER_OFFLINE      "USER_OFFLINE"
+#define E_TARGET_IN_ROOM    "TARGET_IN_ROOM"
+#define E_NOT_IN_THIS_ROOM  "NOT_IN_THIS_ROOM"
+#define E_BAD_TARGET        "BAD_TARGET"
+#define E_BAD_ROLE          "BAD_ROLE"
+#define E_BAD_VALUE         "BAD_VALUE"
+
+/* Su kien phong (EVT|<LOAI>|...) */
+#define EV_JOIN_REQ         "JOIN_REQ"
+#define EV_JOIN_REQ_END     "JOIN_REQ_END"
+#define EV_JOIN_RESULT      "JOIN_RESULT"
+#define EV_INVITED          "INVITED"
+#define EV_INVITE_END       "INVITE_END"
+#define EV_INVITE_RESULT    "INVITE_RESULT"
+#define EV_ROOM_INFO        "ROOM_INFO"
+#define EV_ROOM_JOIN        "ROOM_JOIN"
+#define EV_ROOM_LEAVE       "ROOM_LEAVE"
+#define EV_ROOM_OWNER       "ROOM_OWNER"
+#define EV_ROLESET          "ROLESET"
+#define EV_KICKED_FROM_ROOM "KICKED_FROM_ROOM"
+
+/* Ly do / gia tri trong su kien phong */
+#define RS_LEFT          "LEFT"
+#define RS_KICKED        "KICKED"
+#define RS_DISCONNECTED  "DISCONNECTED"
+#define RS_CANCELLED     "CANCELLED"
+#define RS_EXPIRED       "EXPIRED"
+#define RS_REJECTED      "REJECTED"
+#define RS_ACCEPTED      "ACCEPTED"
+#define VAL_ON           "ON"
+#define VAL_OFF          "OFF"
+
+/* ---- Vai dac biet (chu phong bat/tat) ---- */
+#define ROLE_SPECIALS(X) \
+    X(WOLFSEER) X(SEER) X(GUARD) X(WITCH) X(HUNTER) X(ELDER) X(IDIOT)
+
+typedef enum {
+#define X(n) ROLE_##n,
+    ROLE_SPECIALS(X)
+#undef X
+    ROLE__COUNT
+} SpecialRole;
+
+/* Ten chu hoa, NULL neu ngoai khoang. */
+const char *proto_role_name(SpecialRole r);
+/* Khong phan biet hoa thuong; -1 neu khong co. */
+int proto_find_role(const char *s);
 
 #endif

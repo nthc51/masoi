@@ -13,6 +13,7 @@
 /* Van choi */
 #define MIN_PLAYERS   5
 #define MAX_PLAYERS   12
+#define ROOM_NAME_MAX 32            /* byte, ten phong */
 
 /* Thoi gian (giay) */
 #define T_ROLE_REVEAL    10

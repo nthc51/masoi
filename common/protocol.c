@@ -1,4 +1,5 @@
 #include <string.h>
+#include <strings.h>
 
 #include "protocol.h"
 
@@ -79,5 +80,25 @@ int proto_find_cmd(const char *name)
     if (name == NULL) return -1;
     for (int i = 0; i < CMD__COUNT; i++)
         if (strcmp(g_cmds[i].name, name) == 0) return i;
+    return -1;
+}
+
+static const char *const g_role_names[ROLE__COUNT] = {
+#define X(n) #n,
+    ROLE_SPECIALS(X)
+#undef X
+};
+
+const char *proto_role_name(SpecialRole r)
+{
+    if ((int)r < 0 || (int)r >= ROLE__COUNT) return NULL;
+    return g_role_names[r];
+}
+
+int proto_find_role(const char *s)
+{
+    if (s == NULL) return -1;
+    for (int i = 0; i < ROLE__COUNT; i++)
+        if (strcasecmp(g_role_names[i], s) == 0) return i;
     return -1;
 }

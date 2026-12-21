@@ -326,7 +326,17 @@ static void test_client_matches_protocol(void)
             seen[id] = 1;
         }
     }
-    for (int i = 0; i < CMD__COUNT; i++) CHECK(seen[i]);
+    /* Task 5 (Buoc 3) xoa danh sach nay */
+    static const CmdId CLIENT_PENDING[] = { CMD_ROOM_CREATE, CMD_ROOM_LIST,
+        CMD_ROOM_INFO, CMD_ROOM_LEAVE, CMD_JOIN_REQ, CMD_JOIN_CANCEL,
+        CMD_JOIN_ACCEPT, CMD_JOIN_REJECT, CMD_INVITE, CMD_INVITE_ACCEPT,
+        CMD_INVITE_REJECT, CMD_KICK, CMD_ROLESET };
+    for (int i = 0; i < CMD__COUNT; i++) {
+        int pending = 0;
+        for (size_t k = 0; k < sizeof CLIENT_PENDING / sizeof CLIENT_PENDING[0]; k++)
+            if ((int)CLIENT_PENDING[k] == i) pending = 1;
+        if (!pending) CHECK(seen[i]);
+    }
 
     /* tien to ONLINE cua online.c phai la "OK|<ten ONLINE>|" */
     OnlineAcc a;
@@ -408,6 +418,30 @@ static void test_time_scale(void)
     CHECK(b >= a);
 }
 
+static void test_roles(void)
+{
+    CHECK(proto_find_role("witch") == ROLE_WITCH);
+    CHECK(proto_find_role("WolfSeer") == ROLE_WOLFSEER);
+    CHECK(proto_find_role("wolf") == -1);
+    CHECK(proto_find_role(NULL) == -1);
+    CHECK(strcmp(proto_role_name(ROLE_IDIOT), "IDIOT") == 0);
+    CHECK(proto_role_name((SpecialRole)ROLE__COUNT) == NULL);
+    CHECK(ROLE__COUNT == 7);
+
+    static const struct { const char *n; int min, max; } rc[] = {
+        {"ROOM_CREATE",1,1},{"ROOM_LIST",0,0},{"ROOM_INFO",0,0},{"ROOM_LEAVE",0,0},
+        {"JOIN_REQ",1,1},{"JOIN_CANCEL",0,0},{"JOIN_ACCEPT",1,1},{"JOIN_REJECT",1,1},
+        {"INVITE",1,1},{"INVITE_ACCEPT",1,1},{"INVITE_REJECT",1,1},{"KICK",1,1},
+        {"ROLESET",2,2} };
+    for (size_t i = 0; i < sizeof rc / sizeof rc[0]; i++) {
+        int id = proto_find_cmd(rc[i].n);
+        CHECK(id >= 0);
+        if (id < 0) continue;
+        const CmdInfo *ci = proto_cmd_info((CmdId)id);
+        CHECK(ci->min_args == rc[i].min && ci->max_args == rc[i].max && ci->auth == 1);
+    }
+}
+
 int main(void)
 {
     test_time_scale();
@@ -432,6 +466,7 @@ int main(void)
     test_cmd_translate_account();
     test_online_acc();
     test_client_matches_protocol();
+    test_roles();
     test_cmd_translate_max_line();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
