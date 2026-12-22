@@ -17,6 +17,7 @@
 #include "room.h"
 #include "room_cmd.h"
 #include "session.h"
+#include "timer.h"
 
 static volatile sig_atomic_t g_running = 1;
 static int g_wake[2] = { -1, -1 };   /* self-pipe: signal -> danh thuc poll */
@@ -146,16 +147,18 @@ int main(int argc, char **argv)
 
     int rc = 0;
     while (g_running) {
-        int tmo = (int)room_cmd_poll_timeout(util_now_ms());
+        room_cmd_rearm();   /* lenh/su kien vong truoc co the doi han */
+        int tmo = timer_poll_timeout(util_now_ms());
         if (net_poll_once(tmo) < 0) {
             perror("poll");
             rc = 1;
             break;
         }
-        room_expire(util_now_ms());
+        timer_run(util_now_ms());
     }
     net_shutdown();
     room_free();
+    timer_free();
     close_wake_pipe();
     acc_free();
     log_event(NULL, NULL, "SERVER_STOP", "%s", "");

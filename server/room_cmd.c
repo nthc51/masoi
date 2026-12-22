@@ -14,6 +14,9 @@
 #include "net.h"
 #include "room.h"
 #include "session.h"
+#include "timer.h"
+
+static int g_room_timer;   /* hen gio het han yeu cau/loi moi; 0 = khong co */
 
 /* hook notify: gui toi phien dang giu user (neu con) */
 static void on_notify(const char *user, const char *line)
@@ -284,11 +287,16 @@ void cmd_invite_reject(int cid, char **f, int nf)
     invite_id_cmd(cid, CMD_INVITE_REJECT, f[1], room_invite_reject);
 }
 
-long long room_cmd_poll_timeout(long long now)
+static void on_room_timer(void *arg, long long now)
 {
+    (void)arg;
+    g_room_timer = 0;
+    room_expire(now);
+}
+
+void room_cmd_rearm(void)
+{
+    timer_cancel(g_room_timer);
     long long d = room_next_deadline();
-    if (d < 0) return -1;
-    long long left = d - now;
-    if (left < 0) left = 0;
-    return left > INT_MAX ? INT_MAX : left;
+    g_room_timer = d < 0 ? 0 : timer_add(d, on_room_timer, NULL);
 }

@@ -9,7 +9,7 @@ OBJ     = $(BIN)/obj
 COMMON_SRCS = common/protocol.c common/util.c
 SERVER_SRCS = server/main.c server/net.c server/dispatch.c server/logger.c \
               server/account.c server/session.c server/account_cmd.c \
-              server/room.c server/room_cmd.c $(COMMON_SRCS)
+              server/room.c server/room_cmd.c server/timer.c $(COMMON_SRCS)
 CLIENT_SRCS = client/main.c client/commands.c client/ui.c client/online.c $(COMMON_SRCS)
 
 TEST_PROTOCOL_SRCS  = tests/test_protocol.c client/commands.c client/online.c $(COMMON_SRCS)
@@ -20,11 +20,12 @@ LDLIBS_CRYPT = -lcrypt
 
 TEST_ROOM_SRCS      = tests/test_room.c server/room.c common/protocol.c
 TEST_GAME_SRCS      = tests/test_game.c server/game.c common/protocol.c
+TEST_TIMER_SRCS     = tests/test_timer.c server/timer.c
 
 TEST_TAKEOVER_SRCS = tests/test_session_takeover.c server/net.c server/session.c server/logger.c $(COMMON_SRCS)
 
 TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close $(BIN)/test_account $(BIN)/test_room \
-            $(BIN)/test_game $(BIN)/test_session_takeover
+            $(BIN)/test_game $(BIN)/test_session_takeover $(BIN)/test_timer
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
@@ -67,6 +68,10 @@ $(BIN)/test_game: $(call objs,$(TEST_GAME_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
 
+$(BIN)/test_timer: $(call objs,$(TEST_TIMER_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+
 $(OBJ)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -78,6 +83,7 @@ test: all
 	./$(BIN)/test_room
 	./$(BIN)/test_game
 	./$(BIN)/test_session_takeover
+	./$(BIN)/test_timer
 	python3 tests/test_net.py $(BIN)/server
 	python3 tests/test_session.py $(BIN)/server
 	python3 tests/test_room.py $(BIN)/server
@@ -92,6 +98,7 @@ valgrind: all
 	$(VG) bin/test_room
 	$(VG) bin/test_game
 	$(VG) bin/test_session_takeover
+	$(VG) bin/test_timer
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server
