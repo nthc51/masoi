@@ -256,11 +256,16 @@ def check_no_leak(bots, roles):
     for n, b in bots.items():
         role = roles[n][0]
         wolf = role in WOLFISH
-        dead = False
+        dead = ended = False
         for l in b.hist:
             p = l.split("|")
             kind = "|".join(p[:2])
             where = "%s (%s) nhan %r" % (n, role, l)
+            if kind == "EVT|GAME_END":
+                ended = True
+            if kind in ("EVT|FILE_BEGIN", "EVT|FILE_END"):   # log van co vai moi nguoi
+                expect(ended, "gui log van truoc GAME_END: " + where)
+                continue
             if kind == "EVT|CHAT":
                 expect(p[2] != "WOLF" or wolf, "kenh Soi lo: " + where)
                 expect(p[2] != "DEAD" or dead, "kenh nguoi chet lo: " + where)
@@ -817,29 +822,30 @@ TESTS = [t_start_errors, t_start_events, t_start_cancels_invite, t_phases_on_tim
          t_takeover_in_game, t_quit_not_in_game, t_full_game_village, t_full_game_wolves,
          t_early_end_no_skip, t_access_denied, t_chat_channels, t_witch_hunter_7,
          t_two_games, t_quit_after_end]
-NAMES = {t: "test_" + t.__name__[2:] for t in TESTS}
 
 
-def main():
+def run_suite(title, tests):
+    """Moi test 1 server rieng, 12 tai khoan seed 1 lan. Tra ma thoat."""
     if len(sys.argv) != 2:
-        print("usage: test_game_flow.py <server>")
+        print("usage: %s.py <server>" % title)
         return 2
     path = sys.argv[1]
     passed = 0
     with tempfile.TemporaryDirectory() as seeddir:
         seed_accounts(seeddir, [(u, 0, 0, 0, 0) for u in USERS], ENV)
         seed = os.path.join(seeddir, "data", "accounts.txt")
-        for t in TESTS:
+        for t in tests:
+            name = "test_" + t.__name__[2:]
             try:
                 with Fresh(path, seed) as srv:
                     t(srv)
                 passed += 1
-                print("PASS %s" % NAMES[t])
+                print("PASS %s" % name)
             except Exception as e:  # noqa: BLE001
-                print("FAIL %s: %s" % (NAMES[t], e))
-    print("test_game_flow: %d/%d PASS" % (passed, len(TESTS)))
-    return 0 if passed == len(TESTS) else 1
+                print("FAIL %s: %s" % (name, e))
+    print("%s: %d/%d PASS" % (title, passed, len(tests)))
+    return 0 if passed == len(tests) else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_suite("test_game_flow", TESTS))

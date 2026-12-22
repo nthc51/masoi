@@ -134,7 +134,8 @@ void cmd_quit_game(int cid, char **f, int nf)
 /* ---- hanh dong co 1 doi tuong: OK|<CMD>|<doi tuong> ---- */
 typedef GameErr (*target_fn)(Game *g, int a, int t);
 
-static void target_cmd(int cid, CmdId id, const char *name, target_fn fn)
+/* what: phan giua cua dong log van "<nguoi> <what> <doi tuong>" */
+static void target_cmd(int cid, CmdId id, const char *name, target_fn fn, const char *what)
 {
     Ctx c;
     int t;
@@ -144,6 +145,7 @@ static void target_cmd(int cid, CmdId id, const char *name, target_fn fn)
         deny_ge(cid, id, e);
         return;
     }
+    flow_note(c.rid, "%s %s %s", c.g->p[c.me].name, what, c.g->p[t].name);
     char line[96];
     snprintf(line, sizeof line, "OK|%s|%s", cmd_name(id), c.g->p[t].name);
     accepted(cid, c.rid, line);
@@ -152,25 +154,25 @@ static void target_cmd(int cid, CmdId id, const char *name, target_fn fn)
 void cmd_guard(int cid, char **f, int nf)
 {
     (void)nf;
-    target_cmd(cid, CMD_GUARD, f[1], game_guard);
+    target_cmd(cid, CMD_GUARD, f[1], game_guard, "(GUARD) bao ve");
 }
 
 void cmd_witch_poison(int cid, char **f, int nf)
 {
     (void)nf;
-    target_cmd(cid, CMD_WITCH_POISON, f[1], game_witch_poison);
+    target_cmd(cid, CMD_WITCH_POISON, f[1], game_witch_poison, "(WITCH) dau doc");
 }
 
 void cmd_nominate(int cid, char **f, int nf)
 {
     (void)nf;
-    target_cmd(cid, CMD_NOMINATE, f[1], game_nominate);
+    target_cmd(cid, CMD_NOMINATE, f[1], game_nominate, "de cu");
 }
 
 void cmd_shoot(int cid, char **f, int nf)
 {
     (void)nf;
-    target_cmd(cid, CMD_SHOOT, f[1], game_shoot);
+    target_cmd(cid, CMD_SHOOT, f[1], game_shoot, "(HUNTER) ban");
 }
 
 /* Soi can: OK cho nguoi gui, EVT|WOLF_VOTE|<soi>|<muc tieu> cho moi Soi con song. */
@@ -186,6 +188,9 @@ void cmd_wolf_vote(int cid, char **f, int nf)
         deny_ge(cid, CMD_WOLF_VOTE, e);
         return;
     }
+    if (flow_vote_changed(c.rid, c.me, t))
+        flow_note_vote(c.rid, "%s (%s) chon can %s", c.g->p[c.me].name,
+                       game_role_name(c.g->p[c.me].role), c.g->p[t].name);
     char ok[96], evt[96];
     int wolves[MAX_PLAYERS], k = 0;
     snprintf(ok, sizeof ok, "OK|%s|%s", cmd_name(CMD_WOLF_VOTE), c.g->p[t].name);
@@ -211,6 +216,8 @@ static void peek_cmd(int cid, CmdId id, const char *name, peek_fn fn,
         deny_ge(cid, id, e);
         return;
     }
+    flow_note(c.rid, "%s (%s) soi %s: %s", c.g->p[c.me].name,
+              game_role_name(c.g->p[c.me].role), c.g->p[t].name, yes ? yes_s : no_s);
     char line[96];
     snprintf(line, sizeof line, "OK|%s|%s|%s", cmd_name(id), c.g->p[t].name, yes ? yes_s : no_s);
     flow_send_private(c.rid, c.me, line, 1);
@@ -234,7 +241,7 @@ typedef GameErr (*plain_fn)(Game *g, int a);
 
 static GameErr nominate_skip(Game *g, int a) { return game_nominate(g, a, -1); }
 
-static void plain_cmd(int cid, CmdId id, plain_fn fn)
+static void plain_cmd(int cid, CmdId id, plain_fn fn, const char *what)
 {
     Ctx c;
     if (get_ctx(cid, id, &c) < 0) return;
@@ -244,10 +251,14 @@ static void plain_cmd(int cid, CmdId id, plain_fn fn)
         return;
     }
     char line[96];
-    if (id == CMD_WITCH_SAVE)   /* cuu thanh cong -> bite la nguoi con song */
-        snprintf(line, sizeof line, "OK|%s|%s", cmd_name(id), c.g->p[c.g->bite].name);
-    else
+    if (id == CMD_WITCH_SAVE) { /* cuu thanh cong -> bite la nguoi con song */
+        const char *saved = c.g->p[c.g->bite].name;
+        flow_note(c.rid, "%s %s %s", c.g->p[c.me].name, what, saved);
+        snprintf(line, sizeof line, "OK|%s|%s", cmd_name(id), saved);
+    } else {
+        flow_note(c.rid, "%s %s", c.g->p[c.me].name, what);
         snprintf(line, sizeof line, "OK|%s", cmd_name(id));
+    }
     accepted(cid, c.rid, line);
 }
 
@@ -255,21 +266,21 @@ void cmd_witch_save(int cid, char **f, int nf)
 {
     (void)f;
     (void)nf;
-    plain_cmd(cid, CMD_WITCH_SAVE, game_witch_save);
+    plain_cmd(cid, CMD_WITCH_SAVE, game_witch_save, "(WITCH) cuu");
 }
 
 void cmd_witch_skip(int cid, char **f, int nf)
 {
     (void)f;
     (void)nf;
-    plain_cmd(cid, CMD_WITCH_SKIP, game_witch_skip);
+    plain_cmd(cid, CMD_WITCH_SKIP, game_witch_skip, "(WITCH) bo qua");
 }
 
 void cmd_nominate_skip(int cid, char **f, int nf)
 {
     (void)f;
     (void)nf;
-    plain_cmd(cid, CMD_NOMINATE_SKIP, nominate_skip);
+    plain_cmd(cid, CMD_NOMINATE_SKIP, nominate_skip, "bo phieu trang");
 }
 
 /* FINAL|HANG/SPARE (khong phan biet hoa thuong); gia tri khac -> BAD_VALUE. */
@@ -289,9 +300,10 @@ void cmd_final(int cid, char **f, int nf)
         deny_ge(cid, CMD_FINAL, e);
         return;
     }
+    const char *vote = fv == FV_HANG ? FINAL_HANG : FINAL_SPARE;
+    flow_note(c.rid, "%s bo phieu %s", c.g->p[c.me].name, vote);
     char line[64];
-    snprintf(line, sizeof line, "OK|%s|%s", cmd_name(CMD_FINAL),
-             fv == FV_HANG ? FINAL_HANG : FINAL_SPARE);
+    snprintf(line, sizeof line, "OK|%s|%s", cmd_name(CMD_FINAL), vote);
     accepted(cid, c.rid, line);
 }
 

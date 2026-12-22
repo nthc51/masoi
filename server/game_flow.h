@@ -8,6 +8,8 @@
 #include "game.h"
 
 void flow_init(void);
+/* Tat server: goi TRUOC net_shutdown/room_free/timer_free. Van dang chay bi huy
+ * (khong diem, khong DEATH); van da ENDED dang cho ket thuc thi hoan tat. */
 void flow_free(void);
 /* Chia vai, phong -> PLAYING, gui GAME_START/ROLE/PHASE. 0 ok; -1 het cho/loi
  * (khi -1 thi chua doi gi). */
@@ -26,5 +28,12 @@ void flow_after_action(int room_id);
 void flow_send_players(int room_id, const char *line);
 /* Rieng nguoi choi idx (neu con trong phong); keep = 1: luu lai cho RESYNC (Buoc 7). */
 void flow_send_private(int room_id, int idx, const char *line, int keep);
+/* 1 dong hanh dong vao log van. Goi ngay khi hanh dong duoc nhan, truoc moi lan gui
+ * va truoc flow_after_action, de dung truoc dong ket qua pha. */
+void flow_note(int room_id, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void flow_note_vote(int room_id, const char *fmt, ...)      /* phieu can: co tran */
+    __attribute__((format(printf, 2, 3)));
+/* Nho phieu can moi cua Soi idx; 0 neu trung muc tieu cu trong dem nay (khong can ghi). */
+int  flow_vote_changed(int room_id, int idx, int target);
 
 #endif

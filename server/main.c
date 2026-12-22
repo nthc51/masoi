@@ -13,6 +13,7 @@
 #include "account.h"
 #include "dispatch.h"
 #include "game_flow.h"
+#include "gamelog.h"
 #include "logger.h"
 #include "net.h"
 #include "room.h"
@@ -144,6 +145,8 @@ int main(int argc, char **argv)
     net_set_hooks(session_on_open, session_on_close);
     log_event(NULL, NULL, "SERVER_START", "port=%d", port);
     log_event(NULL, NULL, "ACCOUNTS_LOADED", "n=%d bad=%d", nacc, nbad);
+    if (gamelog_init() != 0)   /* van van choi duoc, chi khong co log van */
+        log_event(NULL, NULL, "ERROR", "khong mo duoc thu muc %s", GAMES_DIR);
     printf("listening on %d\n", port);
     fflush(stdout);
 
@@ -158,8 +161,8 @@ int main(int argc, char **argv)
         }
         timer_run(util_now_ms());
     }
+    flow_free();      /* truoc net_shutdown: dong ket noi khong duoc tinh la roi van */
     net_shutdown();
-    flow_free();
     room_free();
     timer_free();
     close_wake_pipe();

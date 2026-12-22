@@ -29,27 +29,46 @@ class Bot:
     def __init__(self, port):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5 * SLOW)
         self.buf = b""
+        self.files = {}      # ten -> noi dung file da nhan (EVT|FILE_BEGIN)
+        self.want = None     # (ten, so byte) file dang nhan, nam ngay sau FILE_BEGIN
 
     def send_raw(self, data):
         self.sock.sendall(data)
 
+    def _fill(self, deadline):
+        """Doc them vao buf; False neu het gio / EOF."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        self.sock.settimeout(left)
+        try:
+            chunk = self.sock.recv(65536)
+        except socket.timeout:
+            return False
+        self.buf += chunk
+        return bool(chunk)
+
     def line(self, timeout=2.0):
-        """Tra 1 dong (khong co '\\n'), hoac None neu het gio / EOF."""
+        """Tra 1 dong (khong co '\\n'), hoac None neu het gio / EOF.
+        Sau EVT|FILE_BEGIN|ten|n: lan goi ke tiep doc dung n byte vao files[ten]
+        roi moi tra dong tiep theo (het gio giua chung thi lan sau doc tiep)."""
         deadline = time.monotonic() + timeout * SLOW
+        if self.want:
+            name, n = self.want
+            while len(self.buf) < n:
+                if not self._fill(deadline):
+                    return None
+            self.files[name], self.buf = self.buf[:n], self.buf[n:]
+            self.want = None
         while b"\n" not in self.buf:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            if not self._fill(deadline):
                 return None
-            self.sock.settimeout(left)
-            try:
-                chunk = self.sock.recv(65536)
-            except socket.timeout:
-                return None
-            if not chunk:
-                return None
-            self.buf += chunk
         raw, self.buf = self.buf.split(b"\n", 1)
-        return raw.decode("utf-8", "replace")
+        text = raw.decode("utf-8", "replace")
+        if text.startswith("EVT|FILE_BEGIN|"):
+            p = text.split("|")
+            self.want = (p[2], int(p[3]))
+        return text
 
     def close(self):
         self.sock.close()
