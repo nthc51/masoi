@@ -56,11 +56,12 @@ static void on_session_end(int cid, const char *user, int lost)
     g_end_cid = -1;
 }
 
-/* phien moi dang nhap xong: gui lai trang thai phong, het giu cho */
+/* phien moi dang nhap xong: gui lai trang thai phong va van, het giu cho */
 static void on_session_login(int cid, const char *user)
 {
     (void)cid;
     room_resend(user);
+    flow_resync(user);
     flow_back(user);
 }
 

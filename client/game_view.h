@@ -20,12 +20,13 @@ typedef struct {
     int       n;                     /* so nguoi choi da biet */
     char      name[MAX_PLAYERS][USERNAME_MAX + 1];
     int       dead[MAX_PLAYERS];
+    int       off[MAX_PLAYERS];      /* 1 = dang mat ket noi */
     unsigned  reminded;              /* bit i = moc nhac thu i da xong */
 } GameView;
 
 void gv_init(GameView *v);
-/* Cap nhat tu EVT|GAME_START/ROLE/PHASE/DEATH/GAME_END; quen van khi
- * OK|QUIT_GAME, OK|ROOM_LEAVE, OK|LOGOUT. Dong khac: bo qua. */
+/* Cap nhat tu EVT|GAME_START/ROLE/PHASE/DEATH/PLAYER_DC/PLAYER_BACK/GAME_END;
+ * RESYNC nap lai tu dau; quen van khi OK|QUIT_GAME, OK|ROOM_LEAVE, OK|LOGOUT. Dong khac: bo qua. */
 void gv_feed(GameView *v, const char *line, long long now_ms);
 /* Chuoi cho /status. Tra 1 neu dang trong van, 0 neu khong. */
 int  gv_status(const GameView *v, long long now_ms, char *out, size_t outsz);

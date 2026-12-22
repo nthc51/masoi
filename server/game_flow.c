@@ -26,7 +26,7 @@
 #define MAX_GAMES (MAX_CLIENTS / MIN_PLAYERS)
 #define NAMES_LEN (MAX_PLAYERS * (USERNAME_MAX + 1) + 1)
 
-typedef struct { int idx; char *line; } Priv;   /* dong rieng da gui, cho RESYNC */
+typedef struct { int idx, night; char *line; } Priv;   /* dong rieng da gui, cho RESYNC */
 
 typedef struct Flow Flow;
 typedef struct { Flow *f; int idx, timer; } Hold;   /* timer = 0: khong giu cho */
@@ -37,6 +37,7 @@ struct Flow {
     GameLog   log;
     int       last_vote[MAX_PLAYERS];  /* phieu can da ghi log dem nay, -1 */
     int       timer;              /* hen gio pha; 0 = khong co */
+    long long phase_end;          /* han cua pha, ms don dieu */
     int       end_timer;          /* ket thuc hoan lai sau flow_quit; 0 = khong co */
     int       left[MAX_PLAYERS];  /* 1 = da roi van (khong nhan tin nua) */
     Priv     *priv;
@@ -105,6 +106,7 @@ static void keep_private(Flow *f, int idx, const char *line)
     if (copy == NULL) return;
     memcpy(copy, line, len);
     f->priv[f->npriv].idx = idx;
+    f->priv[f->npriv].night = f->g.day;
     f->priv[f->npriv].line = copy;
     f->npriv++;
 }
@@ -452,6 +454,13 @@ static void on_phase_timer(void *arg, long long now)
     flow_after_action(f->used ? f->room_id : 0);
 }
 
+static void phase_line(const Flow *f, long long ms_left, char *out, size_t outsz)
+{
+    if (ms_left < 0) ms_left = 0;
+    snprintf(out, outsz, "EVT|%s|%s|%d|%lld", EV_PHASE, proto_phase_name(f->g.phase),
+             f->g.day, (ms_left + 999) / 1000);
+}
+
 /* Vao pha hien tai cua f->g: huy hen gio cu, dat hen gio moi, gui PHASE. */
 static void enter_phase(Flow *f)
 {
@@ -465,10 +474,10 @@ static void enter_phase(Flow *f)
         return;
     }
     long long ms = util_scaled_ms(phase_seconds(f->g.phase));
-    f->timer = timer_add(util_now_ms() + ms, on_phase_timer, f);
+    f->phase_end = util_now_ms() + ms;
+    f->timer = timer_add(f->phase_end, on_phase_timer, f);
     if (f->timer == 0) flog(NULL, "ERROR", "khong dat duoc hen gio van %d", f->game_id);
-    snprintf(line, sizeof line, "EVT|%s|%s|%d|%lld", EV_PHASE, proto_phase_name(f->g.phase),
-             f->g.day, (ms + 999) / 1000);
+    phase_line(f, ms, line, sizeof line);
     send_all(f, line);
 }
 
@@ -492,15 +501,21 @@ void flow_after_action(int room_id)
 }
 
 /* ---- bat dau ---- */
+static void role_line(const Flow *f, int i, char *out, size_t outsz)
+{
+    char mates[NAMES_LEN];
+    int idx[MAX_PLAYERS];
+    int k = game_wolf_mates(&f->g, i, idx);
+    join_names(f, idx, k, mates, sizeof mates);
+    snprintf(out, outsz, "EVT|%s|%s|%s", EV_ROLE, game_role_name(f->g.p[i].role),
+             k > 0 ? mates : "-");
+}
+
 static void send_roles(const Flow *f)
 {
-    char line[MAX_LINE], mates[NAMES_LEN];
-    int idx[MAX_PLAYERS];
+    char line[MAX_LINE];
     for (int i = 0; i < f->g.n; i++) {
-        int k = game_wolf_mates(&f->g, i, idx);
-        join_names(f, idx, k, mates, sizeof mates);
-        snprintf(line, sizeof line, "EVT|%s|%s|%s", EV_ROLE, game_role_name(f->g.p[i].role),
-                 k > 0 ? mates : "-");
+        role_line(f, i, line, sizeof line);
         send_to(f, i, line);
     }
 }
@@ -645,6 +660,101 @@ void flow_back(const char *user)
     snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_BACK, pname(f, idx));
     for (int i = 0; i < f->g.n; i++)
         if (i != idx) send_to(f, i, line);
+}
+
+/* ---- RESYNC: dung ca khoi truoc roi gui 1 lan, de cac dong luon lien nhau ---- */
+typedef struct { char *s; size_t len, cap; int bad; } Block;   /* bad: het bo nho */
+
+static void block_add(Block *b, const char *line)
+{
+    size_t n = strlen(line);
+    if (b->bad) return;
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = (b->len + n + 1) * 2;
+        char *s = realloc(b->s, cap);
+        if (s == NULL) {
+            b->bad = 1;
+            return;
+        }
+        b->s = s;
+        b->cap = cap;
+    }
+    memcpy(b->s + b->len, line, n);
+    b->s[b->len + n] = '\n';
+    b->len += n + 1;
+}
+
+/* Nguoi tren gian hoac Tho san dang cho ban; -1 neu pha nay khong co. */
+static int focus_of(const Flow *f)
+{
+    switch (f->g.phase) {
+    case PHASE_DEFENSE:
+    case PHASE_FINAL_VOTE: return f->g.nominee;
+    case PHASE_HUNTER:     return game_pending_hunter(&f->g);
+    default:               return -1;
+    }
+}
+
+/* Danh sach nguoi choi; vai chi co khi da chet (da lat). */
+static void resync_players(const Flow *f, Block *b)
+{
+    char line[MAX_LINE];
+    int focus = focus_of(f);
+    size_t m = (size_t)snprintf(line, sizeof line, "EVT|%s|%d|%d|%s|", EV_RESYNC, f->game_id,
+                                f->g.n, focus >= 0 ? pname(f, focus) : "-");
+    for (int i = 0; i < f->g.n && m < sizeof line; i++) {
+        const GamePlayer *p = &f->g.p[i];
+        m += (size_t)snprintf(line + m, sizeof line - m, "%s%s:%s:%s:%s", i ? "," : "",
+                              p->name, p->alive ? VAL_ALIVE : VAL_DEAD,
+                              p->alive ? "-" : game_role_name(p->role),
+                              session_find(p->name) >= 0 ? VAL_ON : VAL_OFF);
+    }
+    block_add(b, line);
+}
+
+/* Cac dong chi idx duoc biet: vai, ket qua da nhan, binh con lai, phieu can. */
+static void resync_private(const Flow *f, int idx, Block *b)
+{
+    const Game *g = &f->g;
+    char line[MAX_LINE];
+    role_line(f, idx, line, sizeof line);
+    block_add(b, line);
+    for (int i = 0; i < f->npriv; i++) {
+        const char *body = strchr(f->priv[i].line, '|');   /* bo "OK|" / "EVT|" */
+        if (f->priv[i].idx != idx || body == NULL) continue;
+        snprintf(line, sizeof line, "EVT|%s|%d|%s", EV_RESYNC_INFO, f->priv[i].night, body + 1);
+        block_add(b, line);
+    }
+    if (!g->p[idx].alive) return;
+    if (g->p[idx].role == ROLE_WITCH) {
+        int save = 0, poison = 0;
+        game_witch_potions(g, &save, &poison);
+        snprintf(line, sizeof line, "EVT|%s|%d|%d", EV_POTIONS, save, poison);
+        block_add(b, line);
+    }
+    if (g->phase != PHASE_NIGHT || !game_is_wolf(g->p[idx].role)) return;
+    for (int i = 0; i < g->n; i++) {
+        int t = f->last_vote[i];
+        if (t < 0 || !g->p[i].alive || !g->p[t].alive) continue;
+        snprintf(line, sizeof line, "EVT|%s|%s|%s", EV_WOLF_VOTE, pname(f, i), pname(f, t));
+        block_add(b, line);
+    }
+}
+
+void flow_resync(const char *user)
+{
+    int idx, cid = session_find(user);   /* co the da bi ngat ngay luc gui ROOM_INFO */
+    char line[160];
+    const Flow *f = find_user_flow(user, &idx);
+    if (f == NULL || cid < 0) return;
+    Block b = { NULL, 0, 0, 0 };
+    resync_players(f, &b);
+    resync_private(f, idx, &b);
+    phase_line(f, f->phase_end - util_now_ms(), line, sizeof line);
+    block_add(&b, line);
+    if (b.bad) flog(user, "ERROR", "het bo nho khi gui RESYNC (van %d)", f->game_id);
+    else net_send_raw(cid, b.s, b.len);
+    free(b.s);
 }
 
 void flow_init(void)

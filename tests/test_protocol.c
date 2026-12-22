@@ -566,6 +566,72 @@ static void test_gv_feed(void)
     CHECK(strcmp(gv_phase(&v), "") == 0);
 }
 
+/* Buoc 7: khoi RESYNC nap lai view tu dau */
+static void test_gv_resync(void)
+{
+    GameView v;
+    char out[1024];
+    gv_init(&v);
+    gv_feed(&v, "EVT|RESYNC|3|5|-|ann:ALIVE:-:ON,bob:ALIVE:-:OFF,cid:DEAD:SEER:OFF,"
+                "dan:ALIVE:-:ON,eve:ALIVE:-:ON", 0);
+    gv_feed(&v, "EVT|ROLE|WOLF|ann,dan", 0);
+    gv_feed(&v, "EVT|WOLF_VOTE|ann|eve", 0);
+    gv_feed(&v, "EVT|PHASE|NIGHT|2|8", 0);
+    CHECK(gv_status(&v, 1000, out, sizeof out) == 1);
+    CHECK(strcmp(out, "Pha NIGHT (ngay 2), con 7 s. Vai: WOLF (Soi: ann,dan). "
+                      "Song: ann, bob (mat ket noi), dan, eve. Chet: cid") == 0);
+    /* con 8 s: moc 30 va 10 da qua, khong nhac ngay; moc 5 van nhac */
+    CHECK(gv_tick(&v, 0, out, sizeof out) == 0 && gv_poll_timeout(&v, 0) == 3000);
+
+    gv_feed(&v, "EVT|PLAYER_BACK|bob", 0);
+    gv_feed(&v, "EVT|PLAYER_DC|eve", 0);
+    gv_feed(&v, "EVT|PLAYER_DC|la", 0);          /* khong co trong van */
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strstr(out, "Song: ann, bob, dan, eve (mat ket noi). Chet: cid") != NULL);
+
+    /* nap de: khong con du lieu cua van cu */
+    gv_feed(&v, "EVT|RESYNC|4|5|-|fay:ALIVE:-:ON,gus:ALIVE:-:ON,hal:ALIVE:-:ON,"
+                "ivy:ALIVE:-:ON,jon:ALIVE:-:ON", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strcmp(out, "Pha - (ngay 0), con 0 s. Vai: ?. "
+                      "Song: fay, gus, hal, ivy, jon. Chet: -") == 0);
+    CHECK(gv_poll_timeout(&v, 0) == -1);
+    /* van moi: khong giu co mat ket noi */
+    gv_feed(&v, "EVT|PLAYER_DC|fay", 0);
+    gv_feed(&v, "EVT|GAME_START|5|5|fay,gus,hal,ivy,jon", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strstr(out, "mat ket noi") == NULL);
+}
+
+static void test_gv_resync_bad(void)
+{
+    GameView v;
+    char out[1024], line[MAX_LINE + 1];
+    gv_init(&v);
+    gv_feed(&v, "EVT|RESYNC", 0);
+    gv_feed(&v, "EVT|RESYNC|1|5|-", 0);
+    gv_feed(&v, "EVT|PLAYER_DC", 0);
+    gv_feed(&v, "EVT|PLAYER_BACK", 0);
+    CHECK(gv_status(&v, 0, out, sizeof out) == 0);
+    gv_feed(&v, "EVT|RESYNC|1|5|-|", 0);
+    gv_feed(&v, "EVT|RESYNC|1|5|-|,,:,:::,", 0);
+    CHECK(v.n == 0);
+    /* muc thieu truong hoac ten qua dai: bo muc do, giu muc dung */
+    gv_feed(&v, "EVT|RESYNC|1|5|-|ann,bob:ALIVE,cid:ALIVE:-:ON,"
+                "aaaaaaaaaaaaaaaaaaaaaaaaa:ALIVE:-:ON,dan:DEAD:WOLF:ON,eve:AL", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(v.n == 2 && strstr(out, "Song: cid. Chet: dan") != NULL);
+    /* 20 nguoi, ten dai nhat, deu mat ket noi */
+    size_t m = (size_t)snprintf(line, sizeof line, "EVT|RESYNC|1|20|-|");
+    for (int i = 0; i < 20; i++)
+        m += (size_t)snprintf(line + m, sizeof line - m, "%sabcdefghijklmnopqr%02d:ALIVE:-:OFF",
+                              i ? "," : "", i);
+    gv_feed(&v, line, 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(v.n == MAX_PLAYERS);
+    CHECK(strstr(out, "abcdefghijklmnopqr11 (mat ket noi). Chet: -") != NULL);
+}
+
 static void test_gv_tick(void)
 {
     GameView v;
@@ -652,6 +718,8 @@ int main(void)
     test_roles();
     test_cmd_translate_max_line();
     test_gv_feed();
+    test_gv_resync();
+    test_gv_resync_bad();
     test_gv_tick();
     test_vote_by_phase();
     test_ui_colors();

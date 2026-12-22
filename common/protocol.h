@@ -210,6 +210,12 @@ int proto_find_cmd(const char *name);
 /* ---- Buoc 7: giu cho khi mat ket noi ---- */
 #define EV_PLAYER_DC         "PLAYER_DC"   /* EVT|PLAYER_DC|<u>: mat ket noi, con giu cho */
 #define EV_PLAYER_BACK       "PLAYER_BACK" /* EVT|PLAYER_BACK|<u>: da ket noi lai */
+/* Khoi RESYNC cho phien moi: RESYNC, ROLE, RESYNC_INFO..., [POTIONS], WOLF_VOTE..., PHASE */
+#define EV_RESYNC            "RESYNC"      /* |<van>|<n>|<tam diem/->|<u>:<ALIVE/DEAD>:<vai/->:<ON/OFF>,... */
+#define EV_RESYNC_INFO       "RESYNC_INFO" /* |<dem>|<dong rieng cu, bo tien to OK| hoac EVT|> */
+#define EV_POTIONS           "POTIONS"     /* |<cuu 0/1>|<doc 0/1> */
+#define VAL_ALIVE            "ALIVE"
+#define VAL_DEAD             "DEAD"
 
 /* ---- Vai dac biet (chu phong bat/tat) ---- */
 #define ROLE_SPECIALS(X) \

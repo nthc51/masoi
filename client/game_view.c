@@ -47,10 +47,30 @@ static void on_phase(GameView *v, const char *phase, const char *day,
         if (MARKS_S[i] >= s) v->reminded |= 1u << i;
 }
 
-static void on_death(GameView *v, const char *user)
+/* EVT|RESYNC|...|<u>:<ALIVE/DEAD>:<vai/->:<ON/OFF>,... Muc sai dang: bo qua muc do. */
+static void on_resync(GameView *v, const char *list)
+{
+    gv_init(v);
+    while (*list != '\0' && v->n < MAX_PLAYERS) {
+        char item[64], name[USERNAME_MAX + 1], state[8], conn[8];
+        size_t l = strcspn(list, ",");
+        snprintf(item, sizeof item, "%.*s", (int)l, list);
+        if (sscanf(item, "%20[^:]:%7[^:]:%*[^:]:%7s", name, state, conn) == 3) {
+            snprintf(v->name[v->n], sizeof v->name[0], "%s", name);
+            v->dead[v->n] = strcmp(state, VAL_DEAD) == 0;
+            v->off[v->n] = strcmp(conn, VAL_OFF) == 0;
+            v->n++;
+        }
+        list += l;
+        if (*list == ',') list++;
+    }
+}
+
+/* Dat co (dead / off) cua user; ten la: bo qua. */
+static void set_flag(const GameView *v, int flag[], const char *user, int val)
 {
     for (int i = 0; i < v->n; i++)
-        if (strcmp(v->name[i], user) == 0) v->dead[i] = 1;
+        if (strcmp(v->name[i], user) == 0) flag[i] = val;
 }
 
 /* Phan hoi cho biet minh da ra khoi van. */
@@ -82,20 +102,30 @@ void gv_feed(GameView *v, const char *line, long long now_ms)
     } else if (strcmp(ev, EV_PHASE) == 0 && n >= 5) {
         on_phase(v, f[2], f[3], f[4], now_ms);
     } else if (strcmp(ev, EV_DEATH) == 0 && n >= 3) {
-        on_death(v, f[2]);
+        set_flag(v, v->dead, f[2], 1);
+    } else if (strcmp(ev, EV_RESYNC) == 0 && n >= 6) {
+        on_resync(v, f[5]);
+    } else if (strcmp(ev, EV_PLAYER_DC) == 0 && n >= 3) {
+        set_flag(v, v->off, f[2], 1);
+    } else if (strcmp(ev, EV_PLAYER_BACK) == 0 && n >= 3) {
+        set_flag(v, v->off, f[2], 0);
     } else if (strcmp(ev, EV_GAME_END) == 0) {
         gv_init(v);
     }
 }
 
-/* Noi cac ten co dead == want, cach nhau ", "; rong thi "-". */
+#define OFF_NOTE " (mat ket noi)"
+
+/* Noi cac ten co dead == want, cach nhau ", "; rong thi "-". Nguoi song dang mat ket
+ * noi co ghi chu. */
 static void join_names(const GameView *v, int want, char *out, size_t outsz)
 {
     size_t pos = 0;
     snprintf(out, outsz, "-");
     for (int i = 0; i < v->n; i++) {
         if (v->dead[i] != want) continue;
-        int w = snprintf(out + pos, outsz - pos, "%s%s", pos ? ", " : "", v->name[i]);
+        int w = snprintf(out + pos, outsz - pos, "%s%s%s", pos ? ", " : "", v->name[i],
+                         v->off[i] && !v->dead[i] ? OFF_NOTE : "");
         if (w < 0 || (size_t)w >= outsz - pos) return;
         pos += (size_t)w;
     }
@@ -109,7 +139,7 @@ int gv_status(const GameView *v, long long now_ms, char *out, size_t outsz)
     }
     long long left = v->phase[0] != '\0' ? v->deadline_ms - now_ms : 0;
     if (left < 0) left = 0;
-    char alive[MAX_PLAYERS * (USERNAME_MAX + 2) + 1];
+    char alive[MAX_PLAYERS * (USERNAME_MAX + 2 + sizeof OFF_NOTE) + 1];
     char gone[sizeof alive];
     join_names(v, 0, alive, sizeof alive);
     join_names(v, 1, gone, sizeof gone);

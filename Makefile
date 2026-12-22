@@ -126,7 +126,7 @@ valgrind: all
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_game_flow.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_gamelog.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_resync.py bin/server
+	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_resync.py bin/server
 
 clean:
 	rm -rf $(BIN)

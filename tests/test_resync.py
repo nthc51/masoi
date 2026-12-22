@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Test tich hop buoc 7: mat ket noi giua van thi giu cho T_RECONNECT giay.
+"""Test tich hop buoc 7: mat ket noi giua van thi giu cho T_RECONNECT giay; vao lai
+nhan khoi RESYNC.
 
 Cach chay: python3 tests/test_resync.py bin/server
 Dung lai bot va helper cua test_game_flow.py.
 """
 import os
+import re
+import subprocess
 import sys
 import time
 
-from test_game_flow import (FIVE, SCALE, SEVEN, T, acc_rows, all_phase, close_all, count_log,
-                            eq, five_roles, flood, login, make_game, rd, reply, run_suite,
-                            seven_roles, until_eq, until_pre, wait_phase, who)
+from test_game_flow import (FIVE, ROLE_NAMES, SCALE, SEVEN, T, acc_rows, all_phase, close_all,
+                            count_log, drain, eq, five_roles, flood, login, make_game,
+                            phase_of, phase_secs, rd, reply, room_with, run_suite, seven_roles,
+                            until_eq, until_pre, wait_phase, who)
+from test_net import client_cmd, read_until
 from wwtest import SLOW, expect
 
 HOLD = 90 * SCALE        # T_RECONNECT
@@ -33,6 +38,47 @@ def back(srv, bots, name):
     bots[name] = login(srv, name)
     for b in others(bots, name).values():
         until_eq(b, "EVT|PLAYER_BACK|" + name)
+
+
+def block(bot):
+    """Khoi RESYNC ngay sau OK|LOGIN + ROOM_INFO: moi dong toi het PHASE."""
+    l = rd(bot, 3.0)
+    expect(l is not None and l.startswith("EVT|ROOM_INFO|"), "can ROOM_INFO: %r" % l)
+    out = []
+    while not out or not out[-1].startswith("EVT|PHASE|"):
+        l = rd(bot, 3.0)
+        expect(l is not None, "khoi RESYNC cut: %r" % out)
+        expect(out or l.startswith("EVT|RESYNC|"), "dong dau khong phai RESYNC: %r" % l)
+        out.append(l)
+    return out
+
+
+def rejoin(srv, bots, name):
+    """Rot roi vao lai; tra khoi RESYNC."""
+    drop(bots, name)
+    back(srv, bots, name)
+    return block(bots[name])
+
+
+def head(names, focus="-", dead=None, off=()):
+    """Dong EVT|RESYNC mong doi; dead: ten -> vai."""
+    dead = dead or {}
+    rows = ["%s:%s:%s:%s" % (n, "DEAD" if n in dead else "ALIVE", dead.get(n, "-"),
+                             "OFF" if n in off else "ON") for n in names]
+    return "EVT|RESYNC|1|%d|%s|%s" % (len(names), focus, ",".join(rows))
+
+
+def role_line(roles, name):
+    return "EVT|ROLE|%s|%s" % roles[name]
+
+
+def check_block(got, want, phase, day):
+    """got = want + 1 dong PHASE dung pha, giay con lai trong [0, do dai pha]. Tra giay."""
+    eq(got[:-1], want)
+    p, d, secs = phase_of(got[-1])
+    eq((p, d), (phase, day))
+    expect(0 <= secs <= phase_secs(phase), got[-1])
+    return secs
 
 
 def read_until_time(bots, deadline):
@@ -262,9 +308,223 @@ def t_keepalive(srv):
     b.close()
 
 
+# ---- RESYNC ----
+def t_resync_seer(srv):
+    bots, roles = make_game(srv, FIVE)
+    w, s, _, v, _ = five_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    t0 = time.monotonic()
+    saw = reply(bots[s], "SEE|" + w)
+    eq(saw, "OK|SEE|%s|WOLF" % w)
+    want = [head(FIVE), "EVT|ROLE|SEER|-", "EVT|RESYNC_INFO|1|" + saw[len("OK|"):]]
+    first = check_block(rejoin(srv, bots, s), want, "NIGHT", 1)
+    # nguoi khac dang rot thi la OFF; vao lai muon thi con it giay hon
+    drop(bots, v)
+    time.sleep(max(0, t0 + 0.6 * T["NIGHT"] * SCALE - time.monotonic()))
+    want[0] = head(FIVE, off=(v,))
+    late = check_block(rejoin(srv, others(bots, v), s), want, "NIGHT", 1)
+    expect(late < first and late <= 0.4 * T["NIGHT"] * SCALE + 1, "giay %d -> %d" % (first, late))
+    close_all(bots)
+
+
+def t_resync_wolves(srv):
+    bots, roles = make_game(srv, SEVEN)
+    w, ws, s, _, _, _, v = seven_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    eq(reply(bots[w], "WOLF_VOTE|" + v), "OK|WOLF_VOTE|" + v)
+    want = [head(SEVEN), "EVT|ROLE|WOLF|" + ws, "EVT|WOLF_VOTE|%s|%s" % (w, v)]
+    check_block(rejoin(srv, bots, w), want, "NIGHT", 1)
+    eq(reply(bots[w], "WOLF_VOTE|" + s), "OK|WOLF_VOTE|" + s)         # doi phieu
+    eq(reply(bots[ws], "WOLF_VOTE|" + v), "OK|WOLF_VOTE|" + v)
+    votes = {w: s, ws: v}
+    want = [head(SEVEN), "EVT|ROLE|WOLFSEER|" + w]
+    want += ["EVT|WOLF_VOTE|%s|%s" % (n, votes[n]) for n in SEVEN if n in votes]
+    check_block(rejoin(srv, bots, ws), want, "NIGHT", 1)
+    check_block(rejoin(srv, bots, v), [head(SEVEN), "EVT|ROLE|VILLAGER|-"], "NIGHT", 1)
+    close_all(bots)
+
+
+def night_done(bots, roles, victim):
+    """Moi vai lam xong viec dem 1: can victim, bao ve Tien tri, soi."""
+    w, ws, s, g, _, _, _ = seven_roles(roles)
+    for n, line in ((w, "WOLF_VOTE|" + victim), (ws, "WOLF_VOTE|" + victim),
+                    (g, "GUARD|" + s), (s, "SEE|" + victim), (ws, "WOLFSEER|" + s)):
+        expect(reply(bots[n], line).startswith("OK|" + line), line)
+
+
+def t_resync_witch(srv):
+    bots, roles = make_game(srv, SEVEN)
+    _, _, _, _, wi, _, v = seven_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    night_done(bots, roles, v)
+    info = until_pre(bots[wi], "EVT|WITCH_INFO|")
+    eq(info, "EVT|WITCH_INFO|%s|1|1" % v)
+    want = [head(SEVEN), "EVT|ROLE|WITCH|-", "EVT|RESYNC_INFO|1|" + info[len("EVT|"):],
+            "EVT|POTIONS|1|1"]
+    check_block(rejoin(srv, bots, wi), want, "WITCH", 1)
+    eq(reply(bots[wi], "WITCH_SAVE"), "OK|WITCH_SAVE|" + v)     # van dung duoc binh
+    want[-1] = "EVT|POTIONS|0|1"
+    check_block(rejoin(srv, bots, wi), want, "WITCH", 1)
+    all_phase(bots, "DISCUSS", 1)
+    for b in bots.values():
+        eq(seen(b, "EVT|DEATH|"), [])
+    close_all(bots)
+
+
+def t_resync_dead_focus(srv):
+    bots, roles = make_game(srv, SEVEN)
+    _, _, s, g, wi, h, v = seven_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    night_done(bots, roles, v)
+    until_pre(bots[wi], "EVT|WITCH_INFO|")
+    eq(reply(bots[wi], "WITCH_SAVE"), "OK|WITCH_SAVE|" + v)
+    eq(reply(bots[wi], "WITCH_POISON|" + h), "OK|WITCH_POISON|" + h)
+    all_phase(bots, "HUNTER", 1)
+    dead = {h: "HUNTER"}
+    check_block(rejoin(srv, bots, h), [head(SEVEN, h, dead), "EVT|ROLE|HUNTER|-"], "HUNTER", 1)
+    eq(reply(bots[h], "SHOOT|" + v), "OK|SHOOT|" + v)           # van ban duoc
+    dead[v] = "VILLAGER"
+    all_phase(bots, "DISCUSS", 1)
+    check_block(rejoin(srv, bots, v), [head(SEVEN, "-", dead), "EVT|ROLE|VILLAGER|-"],
+                "DISCUSS", 1)
+    # Phu thuy het binh: van co dong POTIONS
+    check_block(rejoin(srv, bots, wi), [head(SEVEN, "-", dead), "EVT|ROLE|WITCH|-",
+                                        "EVT|RESYNC_INFO|1|WITCH_INFO|%s|1|1" % v,
+                                        "EVT|POTIONS|0|0"], "DISCUSS", 1)
+    all_phase(bots, "NOMINATE", 1)
+    for n in SEVEN:
+        if n not in dead:
+            line = "NOMINATE_SKIP" if n == g else "NOMINATE|" + g   # khong tu bau minh
+            eq(reply(bots[n], line), "OK|" + line)
+    want = [head(SEVEN, g, dead), "EVT|ROLE|SEER|-",
+            "EVT|RESYNC_INFO|1|SEE|%s|NOT_WOLF" % v]
+    all_phase(bots, "DEFENSE", 1)
+    check_block(rejoin(srv, bots, s), want, "DEFENSE", 1)
+    all_phase(bots, "FINAL_VOTE", 1)
+    check_block(rejoin(srv, bots, s), want, "FINAL_VOTE", 1)
+    close_all(bots)
+
+
+def check_block_roles(lines, me, roles, dead):
+    """Moi ten vai trong khoi phai la vai cua minh, vai nguoi chet, hoac ket qua soi."""
+    for l in lines:
+        kind = l.split("|")[1]
+        if kind == "PHASE":
+            continue
+        ok = {"RESYNC": set(dead.values()), "ROLE": {roles[me][0]},
+              "RESYNC_INFO": {"SEER": {"WOLF"}, "WOLFSEER": {"WOLFSEER", "SEER"}}.get(
+                  roles[me][0], set())}.get(kind, set())
+        got = set(re.split(r"[|:,]", l)) & ROLE_NAMES
+        expect(got <= ok, "%s (%s) thay vai trong %r" % (me, roles[me][0], l))
+
+
+def t_resync_no_leak(srv):
+    """Focus 5: dem 2, da co nguoi chet va tin rieng -> moi nguoi chi thay phan cua minh."""
+    bots, roles = make_game(srv, SEVEN)
+    w, ws, s, g, wi, _, v = seven_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    night_done(bots, roles, v)
+    until_pre(bots[wi], "EVT|WITCH_INFO|")
+    eq(reply(bots[wi], "WITCH_SKIP"), "OK|WITCH_SKIP")
+    all_phase(bots, "NOMINATE", 1)
+    for n in SEVEN:
+        if n != v:
+            eq(reply(bots[n], "NOMINATE_SKIP"), "OK|NOMINATE_SKIP")
+    all_phase(bots, "NIGHT", 2)
+    eq(reply(bots[w], "WOLF_VOTE|" + g), "OK|WOLF_VOTE|" + g)
+    eq(reply(bots[s], "SEE|" + ws), "OK|SEE|%s|WOLF" % ws)
+    dead = {v: "VILLAGER"}
+    vote = "EVT|WOLF_VOTE|%s|%s" % (w, g)
+    extra = {w: [vote], ws: ["EVT|RESYNC_INFO|1|WOLFSEER|%s|SEER" % s, vote],
+             s: ["EVT|RESYNC_INFO|1|SEE|%s|NOT_WOLF" % v, "EVT|RESYNC_INFO|2|SEE|%s|WOLF" % ws],
+             wi: ["EVT|RESYNC_INFO|1|WITCH_INFO|%s|1|1" % v, "EVT|POTIONS|1|1"]}
+    for n in SEVEN:
+        got = rejoin(srv, bots, n)
+        check_block(got, [head(SEVEN, "-", dead), role_line(roles, n)] + extra.get(n, []),
+                    "NIGHT", 2)
+        check_block_roles(got, n, roles, dead)
+        eq(drain(bots[n], 0.03), [])
+    close_all(bots)
+
+
+def t_resync_takeover(srv):
+    bots, roles = make_game(srv, FIVE)
+    all_phase(bots, "NIGHT", 1)
+    old, bots["bob"] = bots["bob"], login(srv, "bob")
+    check_block(block(bots["bob"]), [head(FIVE), role_line(roles, "bob")], "NIGHT", 1)
+    until_pre(old, "EVT|KICKED|")
+    for b in bots.values():
+        drain(b, 0.1)
+        eq(seen(b, "EVT|PLAYER_"), [])
+        if b is not bots["bob"]:
+            eq(seen(b, "EVT|RESYNC"), [])
+    old.close()
+    close_all(bots)
+
+
+def t_no_resync(srv):
+    def check(name):
+        b = login(srv, name)
+        drain(b, 0.2)
+        eq(seen(b, "EVT|RESYNC"), [])
+        return b
+    check("ann").close()
+    bots = room_with(srv, FIVE)
+    old, bots["bob"] = bots["bob"], check("bob")               # phong WAITING
+    eq(len(seen(bots["bob"], "EVT|ROOM_INFO|")), 1)
+    old.close()
+    eq(reply(bots["ann"], "START"), "OK|START")
+    eq(reply(bots["bob"], "QUIT_GAME"), "OK|QUIT_GAME")
+    bots["bob"].close()
+    bots["bob"] = check("bob")
+    close_all(bots)
+
+
+def client_plays(srv, bots, p, role):
+    """eve vao lai bang client that; bob dang rot."""
+    buf = bytearray()
+
+    def type_in(text):
+        p.stdin.write(text.encode() + b"\n")
+        p.stdin.flush()
+
+    type_in("/login eve secret1")
+    read_until(p, buf, r"EVT\|PHASE\|NIGHT\|1\|", 5)
+    type_in("/status")
+    read_until(p, buf, r"Pha NIGHT \(ngay 1\), con \d+ s\. Vai: %s\b.*"
+                       r"Song: ann, bob \(mat ket noi\), cid, dan, eve\. Chet: -" % role, 5)
+    back(srv, bots, "bob")
+    read_until(p, buf, r"EVT\|PLAYER_BACK\|bob", 5)
+    type_in("/status")
+    read_until(p, buf, r"Song: ann, bob, cid, dan, eve\. Chet: -", 5)
+    type_in("/exit")
+    eq(p.wait(timeout=5 * SLOW), 0)
+
+
+def t_client_resync(srv):
+    bots, roles = make_game(srv, FIVE)
+    all_phase(bots, "NIGHT", 1)
+    drop(bots, "eve")
+    del bots["eve"]
+    drop(bots, "bob")
+    p = subprocess.Popen(client_cmd() + ["127.0.0.1", str(srv.port)], cwd=srv.cwd,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT)
+    try:
+        client_plays(srv, bots, p, roles["eve"][0])
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        p.stdin.close()
+        p.stdout.close()
+    close_all(bots)
+
+
 TESTS = [t_back_in_time, t_flapping, t_everyone_gone, t_end_while_away, t_owner_away,
          t_logout_is_quit, t_phase_waits, t_vote_kept, t_reconnect_flood,
-         t_reconnect_log_cap, t_keepalive]
+         t_reconnect_log_cap, t_keepalive, t_resync_seer, t_resync_wolves, t_resync_witch,
+         t_resync_dead_focus, t_resync_no_leak, t_resync_takeover, t_no_resync, t_client_resync]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_resync", TESTS))

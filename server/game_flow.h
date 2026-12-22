@@ -26,13 +26,15 @@ int  flow_hold(const char *user);
 /* Phien moi cua nguoi trong van: huy han giu cho, bao PLAYER_BACK cho nguoi khac.
  * Khong lam gi neu khong dang giu cho (vd tiep quan). */
 void flow_back(const char *user);
+/* Gui khoi RESYNC (trang thai van) cho phien hien tai cua user; khong o van: khong lam gi. */
+void flow_resync(const char *user);
 /* Van user dang choi (ke ca da chet, chua roi van); NULL neu khong. */
 Game *flow_game_of(const char *user, int *room_id);
 /* Sau moi hanh dong: pha xong som -> game_advance, lap toi khi chua xong hoac ENDED. */
 void flow_after_action(int room_id);
 /* Moi nguoi choi con trong phong (chua roi van, con la thanh vien phong). */
 void flow_send_players(int room_id, const char *line);
-/* Rieng nguoi choi idx (neu con trong phong); keep = 1: luu lai cho RESYNC (Buoc 7). */
+/* Rieng nguoi choi idx (neu con trong phong); keep = 1: luu lai cho RESYNC. */
 void flow_send_private(int room_id, int idx, const char *line, int keep);
 /* 1 dong hanh dong vao log van. Goi ngay khi hanh dong duoc nhan, truoc moi lan gui
  * va truoc flow_after_action, de dung truoc dong ket qua pha. */
