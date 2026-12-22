@@ -236,6 +236,11 @@ static void send_log(const Flow *f)
         flog(NULL, "ERROR", "khong doc duoc log van %d", f->game_id);
         return;
     }
+    if (len > GAMELOG_SEND_MAX) {      /* gui se tran hang doi va ngat moi nguoi */
+        flog(NULL, "ERROR", "log van %d qua dai (%zu byte), khong gui", f->game_id, len);
+        free(data);
+        return;
+    }
     gamelog_name(f->game_id, name, sizeof name);
     for (int i = 0; i < f->g.n; i++) {
         int cid = player_here(f, i) ? session_find(pname(f, i)) : -1;
@@ -621,7 +626,7 @@ int flow_hold(const char *user)
     h->timer = timer_add(util_now_ms() + util_scaled_ms(T_RECONNECT), on_hold_timer, h);
     if (h->timer == 0) return 0;
     if (held) return 1;
-    gamelog_line(&f->log, "%s mat ket noi", pname(f, idx));
+    gamelog_vote(&f->log, "%s mat ket noi", pname(f, idx));
     snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_DC, pname(f, idx));
     send_all(f, line);
     return 1;
@@ -635,7 +640,7 @@ void flow_back(const char *user)
     /* phien moi co the da bi ngat ngay luc gui ROOM_INFO: van giu cho */
     if (f == NULL || f->hold[idx].timer == 0 || session_find(user) < 0) return;
     cancel_hold(f, idx);
-    gamelog_line(&f->log, "%s ket noi lai", pname(f, idx));
+    gamelog_vote(&f->log, "%s ket noi lai", pname(f, idx));
     flog(user, "PLAYER_BACK", "room=%d", f->room_id);
     snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_BACK, pname(f, idx));
     for (int i = 0; i < f->g.n; i++)

@@ -181,7 +181,7 @@ static void test_vote_cap(void)
     CHECK(gamelog_close(&gl) == 0);
 
     const char *s = slurp(GAMES_DIR "/game_1.log", NULL);
-    CHECK(s && count_of(s, "luoc bo") == 1);
+    CHECK(s && count_of(s, "] (log qua dai: luoc bo bot cac dong lap lai)\n") == 1);
     CHECK(s && count_of(s, "CHET: bob\n") == 1);
     CHECK(s && count_of(s, "them nua") == 0);
     CHECK(s && count_of(s, "chon can bob 3999\n") == 0);

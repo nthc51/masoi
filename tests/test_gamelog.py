@@ -454,9 +454,26 @@ def t_client_saves(srv):
     close_all(bots)
 
 
+def t_log_too_big(srv):
+    """Log khong vua hang doi ra: khong gui file, nhung khong ai bi ngat, van du ket qua."""
+    bots, roles = make_game(srv, FIVE)
+    all_phase(bots, "NIGHT", 1)
+    with open(log_path(srv), "r+b") as f:    # server ghi o vi tri cua no, kich thuoc van giu
+        f.truncate(300 * 1024)
+    here = wolf_quits(bots, roles)
+    for n in here:
+        eq(sum(l.startswith("EVT|GAME_RESULT|") for l in bots[n].hist), 5)
+        expect(not any(l.startswith("EVT|FILE_") for l in bots[n].hist), n + " nhan FILE_")
+        eq(reply(bots[n], "PING"), "OK|PING|PONG")
+    eq(count_log(srv, r"ERROR log van 1 qua dai"), 1)
+    eq(count_log(srv, "ERROR"), 1)
+    eq(count_log(srv, "DROP_SLOW"), 0)
+    close_all(bots)
+
+
 TESTS = [t_log_full_game, t_log_witch_hunter, t_log_elder_and_bitten, t_file_to_all,
          t_quit_winner_loses, t_void_vote, t_restart_keeps_logs, t_shutdown_mid_game,
-         t_no_log_dir, t_client_saves, t_history, t_log_nominee_left]
+         t_no_log_dir, t_client_saves, t_history, t_log_nominee_left, t_log_too_big]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_gamelog", TESTS))

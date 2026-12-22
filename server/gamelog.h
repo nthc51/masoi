@@ -10,7 +10,7 @@ typedef struct {
     FILE  *fp;          /* NULL: khong mo duoc, cac ham ghi bo qua */
     int    id;
     size_t bytes;       /* so byte da ghi */
-    int    votes_cut;   /* da ghi dong bao luoc bo phieu */
+    int    votes_cut;   /* da ghi dong bao luoc bo */
 } GameLog;
 
 /* Tao GAMES_DIR, quet ma lon nhat; -1 neu khong tao duoc thu muc. */
@@ -23,7 +23,8 @@ void gamelog_raw(GameLog *gl, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));          /* khong co gio */
 void gamelog_line(GameLog *gl, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));          /* "[HH:MM:SS] ..." */
-/* Nhu gamelog_line, bo qua khi log da >= GAMELOG_VOTE_MAX. */
+/* Nhu gamelog_line, bo qua khi log da >= GAMELOG_VOTE_MAX. Dung cho dong ma nguoi
+ * choi co the sinh ra khong gioi han: phieu can, mat ket noi / ket noi lai. */
 void gamelog_vote(GameLog *gl, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 /* 0 ok; -1 neu co loi ghi. Goi lai vo hai. */

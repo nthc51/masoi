@@ -122,7 +122,7 @@ void gamelog_vote(GameLog *gl, const char *fmt, ...)
     if (!gl->fp) return;
     if (gl->bytes >= GAMELOG_VOTE_MAX) {
         if (!gl->votes_cut)
-            gamelog_line(gl, "(log qua dai: luoc bo cac phieu can tiep theo)");
+            gamelog_line(gl, "(log qua dai: luoc bo bot cac dong lap lai)");
         gl->votes_cut = 1;
         return;
     }

@@ -10,7 +10,7 @@ import time
 
 from test_game_flow import (FIVE, SCALE, SEVEN, T, acc_rows, all_phase, close_all, count_log,
                             eq, five_roles, flood, login, make_game, rd, reply, run_suite,
-                            seven_roles, until_eq, until_pre, wait_phase)
+                            seven_roles, until_eq, until_pre, wait_phase, who)
 from wwtest import SLOW, expect
 
 HOLD = 90 * SCALE        # T_RECONNECT
@@ -208,28 +208,63 @@ def t_reconnect_flood(srv):
     close_all(bots)
 
 
+def t_reconnect_log_cap(srv):
+    """Rot/vao lai that nhieu: log van co tran, cuoi van moi nguoi van nhan du ket qua + file.
+    Ten 20 ky tu (88 byte / lan) de can it lan nhat: 850 lan = 73 KB > tran 64 KB."""
+    x = "x" * 20
+    b = login(srv, "ann")
+    eq(reply(b, "LOGOUT"), "OK|LOGOUT")
+    eq(reply(b, "REGISTER|%s|secret1" % x), "OK|REGISTER|" + x)
+    b.close()
+    bots, roles = make_game(srv, ["ann", "cid", "dan", "eve", x])
+    for _ in range(850):
+        bots[x].close()
+        until_eq(bots["ann"], "EVT|PLAYER_DC|" + x)
+        bots[x] = login(srv, x)
+        until_eq(bots["ann"], "EVT|PLAYER_BACK|" + x)
+    w = who(roles, "WOLF")[0]
+    eq(reply(bots[w], "QUIT_GAME"), "OK|QUIT_GAME")
+    path = os.path.join(srv.cwd, "logs", "games", "game_1.log")
+    for n, b in others(bots, w).items():
+        until_pre(b, "EVT|FILE_END|", 10.0)
+        eq(len(seen(b, "EVT|GAME_RESULT|")), 5)
+        until_pre(b, "EVT|ROOM_INFO|")
+        with open(path, "rb") as f:
+            expect(b.files["game_1.log"] == f.read(), n + ": file khac tren dia")
+    size = os.path.getsize(path)
+    expect(64 * 1024 <= size < 68 * 1024, "log van %d byte" % size)
+    eq(game_log(srv).count("luoc bo bot cac dong lap lai"), 1)
+    eq(count_log(srv, "DROP_SLOW"), 0)
+    close_all(bots)
+
+
 def server_timers(port):
-    """Cot timer cua cac ket noi ESTABLISHED phia server trong /proc/net/tcp."""
+    """Cot timer (loai, 1/100 giay con lai) cua cac ket noi ESTABLISHED phia server."""
     out = []
     with open("/proc/net/tcp", encoding="ascii") as f:
         for l in f.readlines()[1:]:
             p = l.split()
             if int(p[1].split(":")[1], 16) == port and p[3] == "01":
-                out.append(p[5].split(":")[0])
+                kind, left = p[5].split(":")
+                out.append((kind, int(left, 16)))
     return out
 
 
 def t_keepalive(srv):
     b = login(srv, "ann")
     deadline = time.monotonic() + 3 * SLOW
-    while server_timers(srv.port) != ["02"]:
-        expect(time.monotonic() < deadline, "timer = %r" % server_timers(srv.port))
+    while True:       # 02 = keepalive; con <= KEEPALIVE_IDLE 15 s (mac dinh cua he: 7200 s)
+        got = server_timers(srv.port)
+        if len(got) == 1 and got[0][0] == "02" and got[0][1] <= 1500:
+            break
+        expect(time.monotonic() < deadline, "timer = %r" % got)
         time.sleep(0.05)
     b.close()
 
 
 TESTS = [t_back_in_time, t_flapping, t_everyone_gone, t_end_while_away, t_owner_away,
-         t_logout_is_quit, t_phase_waits, t_vote_kept, t_reconnect_flood, t_keepalive]
+         t_logout_is_quit, t_phase_waits, t_vote_kept, t_reconnect_flood,
+         t_reconnect_log_cap, t_keepalive]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_resync", TESTS))

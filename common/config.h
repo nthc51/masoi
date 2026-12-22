@@ -57,7 +57,8 @@
 #define DOWNLOAD_DIR  "downloads"      /* client luu file nhan duoc */
 
 /* Log van va lich su */
-#define GAMELOG_VOTE_MAX (64 * 1024)   /* log qua muc nay thi thoi ghi phieu can */
+#define GAMELOG_VOTE_MAX (64 * 1024)   /* log qua muc nay thi thoi ghi phieu can, rot/vao lai */
+#define GAMELOG_SEND_MAX (OUTQ_LIMIT - 64 * 1024)   /* lon hon thi khong gui: chua cho cho ket qua */
 #define HISTORY_SIZE     10
 #define HISTORY_TAIL     (256 * 1024)  /* chi doc phan cuoi index */
 

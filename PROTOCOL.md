@@ -533,7 +533,7 @@ Các dòng khác, cũng lấy từ server thật (ván 7 người):
 - Còn có: `<u> (WITCH) bo qua`, `KET QUA CAN: -` (hòa hoặc không ai bỏ phiếu), `Gia lang <u> mat 1 mang`, `KET QUA DE CU: - | ...` (không ai lên giàn).
 - Phiếu đề cử cho người đã chết/rời ván trước khi kiểm ghi `<người bầu>:<mục tiêu>(huy)`. Phiếu của người rời ván sau khi đã bầu không còn trong dòng kết quả (dòng hành động của họ vẫn còn).
 - Người trên giàn rời ván giữa `FINAL_VOTE`: dòng `KET QUA TREO` có thêm ` | da roi van` ở cuối.
-- Phiếu cắn lặp lại đúng mục tiêu cũ trong đêm không ghi. Khi log đã đạt `GAMELOG_VOTE_MAX` = 64 KB thì ghi một dòng `(log qua dai: luoc bo cac phieu can tiep theo)` và bỏ các phiếu cắn sau đó; mọi dòng khác vẫn ghi.
+- Phiếu cắn lặp lại đúng mục tiêu cũ trong đêm không ghi. Khi log đã đạt `GAMELOG_VOTE_MAX` = 64 KB thì ghi một dòng `(log qua dai: luoc bo bot cac dong lap lai)` và bỏ các dòng phiếu cắn, `mat ket noi`, `ket noi lai` sau đó; mọi dòng khác vẫn ghi. File lớn hơn `GAMELOG_SEND_MAX` = 192 KB thì không gửi cho ai (`server.log` có một dòng `ERROR`), kết quả vẫn gửi đủ.
 - Ký tự điều khiển bị thay bằng `?`. Chat **không** ghi vào log ván.
 
 **`logs/games/index.txt`** — mỗi ván kết thúc thêm một dòng `id|end_unix|bên thắng|u:VAI:WIN/LOSE:thay đổi,...` (mọi người trong ván, kể cả người đã rời):
