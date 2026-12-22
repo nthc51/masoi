@@ -10,6 +10,12 @@
 #define OUTQ_LIMIT    (256 * 1024)  /* hang doi ra 1 client; vuot -> ngat */
 #define READ_BUDGET   (64 * 1024)   /* doc toi da / ket noi / vong poll */
 
+/* Phat hien rot mang khong co FIN, khoang 30 giay (giay that, khong nhan scale) */
+#define KEEPALIVE_IDLE    15
+#define KEEPALIVE_INTVL   5
+#define KEEPALIVE_CNT     3
+#define KEEPALIVE_USER_MS 30000     /* TCP_USER_TIMEOUT: du lieu gui di chua duoc xac nhan */
+
 /* Van choi */
 #define MIN_PLAYERS   5
 #define MAX_PLAYERS   12
@@ -55,7 +61,7 @@
 #define HISTORY_SIZE     10
 #define HISTORY_TAIL     (256 * 1024)  /* chi doc phan cuoi index */
 
-/* Gioi han toc do CHAT / WOLF_VOTE moi ket noi (giay that) */
+/* Gioi han toc do CHAT / WOLF_VOTE / HISTORY moi tai khoan (giay that) */
 #define RATE_BURST    10
 #define RATE_PER_SEC  5
 

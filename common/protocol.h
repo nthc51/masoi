@@ -207,6 +207,10 @@ int proto_find_cmd(const char *name);
 #define EV_FILE_BEGIN        "FILE_BEGIN"
 #define EV_FILE_END          "FILE_END"
 
+/* ---- Buoc 7: giu cho khi mat ket noi ---- */
+#define EV_PLAYER_DC         "PLAYER_DC"   /* EVT|PLAYER_DC|<u>: mat ket noi, con giu cho */
+#define EV_PLAYER_BACK       "PLAYER_BACK" /* EVT|PLAYER_BACK|<u>: da ket noi lai */
+
 /* ---- Vai dac biet (chu phong bat/tat) ---- */
 #define ROLE_SPECIALS(X) \
     X(WOLFSEER) X(SEER) X(GUARD) X(WITCH) X(HUNTER) X(ELDER) X(IDIOT)

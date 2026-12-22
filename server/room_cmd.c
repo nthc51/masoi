@@ -37,12 +37,17 @@ static void on_log(const char *user, const char *action, const char *detail)
     log_event(cid >= 0 ? net_peer(cid) : NULL, user, action, "%s", detail);
 }
 
-/* phien ket thuc that (LOGOUT / mat ket noi): roi phong */
-static void on_session_end(int cid, const char *user)
+/* Phien ket thuc that. Mat ket noi giua van: giu cho, van la thanh vien phong.
+ * LOGOUT, hoac khong o van: roi phong. */
+static void on_session_end(int cid, const char *user, int lost)
 {
+    int rid = 0;
+    if (lost && flow_game_of(user, &rid)) {
+        log_event(net_peer(cid), user, "PLAYER_DC", "room=%d", rid);
+        if (flow_hold(user)) return;
+    }
     g_end_cid = cid;
     snprintf(g_end_user, sizeof g_end_user, "%s", user);
-    int rid = 0;
     if (flow_game_of(user, &rid)) {   /* dang trong van: roi van truoc (quyet dinh 2) */
         log_event(net_peer(cid), user, "QUIT_GAME", "room=%d via=SESSION_END", rid);
         flow_quit(user);
@@ -51,11 +56,12 @@ static void on_session_end(int cid, const char *user)
     g_end_cid = -1;
 }
 
-/* phien moi dang nhap xong: gui lai trang thai phong */
+/* phien moi dang nhap xong: gui lai trang thai phong, het giu cho */
 static void on_session_login(int cid, const char *user)
 {
     (void)cid;
     room_resend(user);
+    flow_back(user);
 }
 
 void room_cmd_init(void)

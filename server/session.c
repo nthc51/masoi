@@ -15,14 +15,21 @@
 static char g_user[MAX_CLIENTS][USERNAME_MAX + 1];   /* "" = chua dang nhap */
 
 static char g_taken[MAX_CLIENTS];   /* 1 = phien bi tiep quan, on_close khong goi on_end */
-static session_user_fn g_on_end, g_on_login;
+static session_end_fn  g_on_end;
+static session_user_fn g_on_login;
 
 /* token tinh bang mili-token (1 token = 1000): 1 ms hoi RATE_PER_SEC */
 #define BUCKET_FULL (RATE_BURST * 1000LL)
-static struct {
+typedef struct {
     long long tokens, last_ms;
     int       refusals;      /* so lan tu choi lien tiep, toi da 2 */
-} g_rate[MAX_CLIENTS];
+} Bucket;
+static Bucket g_rate[MAX_CLIENTS];
+
+/* Xo cua cac phien vua ket thuc, theo tai khoan: ket noi lai khong duoc day lai.
+ * Mang vong, ghi de muc cu nhat; xo tu day sau 2 giay nen khong can nho lau. */
+static struct { char user[USERNAME_MAX + 1]; Bucket b; } g_past[MAX_CLIENTS];
+static int g_past_next;
 
 static int valid_cid(int cid) { return cid >= 0 && cid < MAX_CLIENTS; }
 
@@ -31,6 +38,25 @@ static void rate_reset(int cid)
     g_rate[cid].tokens = BUCKET_FULL;
     g_rate[cid].last_ms = 0;
     g_rate[cid].refusals = 0;
+}
+
+static void rate_save(int cid, const char *user)
+{
+    snprintf(g_past[g_past_next].user, sizeof g_past[0].user, "%s", user);
+    g_past[g_past_next].b = g_rate[cid];
+    g_past_next = (g_past_next + 1) % MAX_CLIENTS;
+}
+
+/* Lay lai xo da nho cua user (va quen di: moi ten co toi da 1 muc); khong co -> day. */
+static void rate_restore(int cid, const char *user)
+{
+    rate_reset(cid);
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (g_past[i].user[0] == '\0' || strcasecmp(g_past[i].user, user) != 0) continue;
+        g_rate[cid] = g_past[i].b;
+        g_past[i].user[0] = '\0';
+        return;
+    }
 }
 
 int session_rate_ok(int cid, long long now_ms)
@@ -63,10 +89,12 @@ void session_init(void)
         g_user[i][0] = '\0';
         g_taken[i] = 0;
         rate_reset(i);
+        g_past[i].user[0] = '\0';
     }
+    g_past_next = 0;
 }
 
-void session_set_hooks(session_user_fn on_end, session_user_fn on_login)
+void session_set_hooks(session_end_fn on_end, session_user_fn on_login)
 {
     g_on_end = on_end;
     g_on_login = on_login;
@@ -82,13 +110,14 @@ void session_fire_login(int cid)
 }
 
 /* xoa phien cua cid; neu co user thi bao on_end (user copy ra truoc) */
-static void end_session(int cid)
+static void end_session(int cid, int lost)
 {
     if (!valid_cid(cid) || g_user[cid][0] == '\0') return;
     char u[USERNAME_MAX + 1];
     snprintf(u, sizeof u, "%s", g_user[cid]);
     g_user[cid][0] = '\0';
-    if (g_on_end) g_on_end(cid, u);
+    rate_save(cid, u);
+    if (g_on_end) g_on_end(cid, u, lost);
 }
 
 const char *session_user(int cid)
@@ -134,7 +163,7 @@ void session_on_close(int cid)
         g_user[cid][0] = '\0';
         return;
     }
-    end_session(cid);
+    end_session(cid, 1);
 }
 
 int session_login(int cid, const char *user)
@@ -155,6 +184,8 @@ int session_login(int cid, const char *user)
         g_rate[cid] = g_rate[old];   /* han muc theo tai khoan, khong day lai */
         g_taken[old] = 0;
         g_user[old][0] = '\0';
+    } else {
+        rate_restore(cid, user);
     }
     snprintf(g_user[cid], sizeof g_user[cid], "%s", user);
     return old;
@@ -176,5 +207,5 @@ int session_online(const char **names, int max)
 
 void session_logout(int cid)
 {
-    end_session(cid);
+    end_session(cid, 0);
 }

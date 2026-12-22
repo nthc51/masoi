@@ -10,6 +10,7 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -213,6 +214,18 @@ static int shed_one_conn(void)
     return fd >= 0;
 }
 
+/* Phat hien dau kia mat mang ma khong dong ket noi. Loi thi thoi, van dung duoc. */
+static void set_keepalive(int fd)
+{
+    int on = 1, idle = KEEPALIVE_IDLE, intvl = KEEPALIVE_INTVL, cnt = KEEPALIVE_CNT;
+    unsigned int user_ms = KEEPALIVE_USER_MS;
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_ms, sizeof user_ms);
+}
+
 static void accept_all(void)
 {
     for (;;) {
@@ -233,6 +246,7 @@ static void accept_all(void)
             close(fd);
             continue;
         }
+        set_keepalive(fd);
         Conn *c = &g_conns[cid];
         slot_reset(c);
         c->fd = fd;

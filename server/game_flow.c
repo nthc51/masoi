@@ -1,6 +1,7 @@
 /* Luong van: bat dau, pha theo gio, doi GameReport thanh EVT, roi van, ket thuc, diem.
  * Thu tu dong khi 1 pha ket thuc: NOMINATE_RESULT/FINAL_RESULT -> DEATH -> HUNTER_TURN
- * -> WITCH_INFO (rieng) -> PHASE -> (ENDED) GAME_END + GAME_RESULT + file log + ROOM_INFO.
+ * -> WITCH_INFO (rieng) -> PHASE -> (ENDED) GAME_END + GAME_RESULT + file log
+ * -> ROOM_LEAVE cua nguoi dang mat ket noi -> ROOM_INFO.
  * Log van: moi buoc ghi tron ven TRUOC khi gui, vi lan gui co the long flow_quit. */
 #include "game_flow.h"
 
@@ -27,7 +28,10 @@
 
 typedef struct { int idx; char *line; } Priv;   /* dong rieng da gui, cho RESYNC */
 
-typedef struct {
+typedef struct Flow Flow;
+typedef struct { Flow *f; int idx, timer; } Hold;   /* timer = 0: khong giu cho */
+
+struct Flow {
     int       used, room_id, game_id;
     Game      g;
     GameLog   log;
@@ -37,7 +41,8 @@ typedef struct {
     int       left[MAX_PLAYERS];  /* 1 = da roi van (khong nhan tin nua) */
     Priv     *priv;
     int       npriv, cappriv;
-} Flow;
+    Hold      hold[MAX_PLAYERS];  /* ghe dang mat ket noi: han giu cho */
+};
 
 static Flow g_flows[MAX_GAMES];
 static int  g_quitting;           /* dang trong flow_quit: hoan phan ket thuc van */
@@ -104,8 +109,15 @@ static void keep_private(Flow *f, int idx, const char *line)
     f->npriv++;
 }
 
+static void cancel_hold(Flow *f, int i)
+{
+    timer_cancel(f->hold[i].timer);
+    f->hold[i].timer = 0;
+}
+
 static void free_flow(Flow *f)
 {
+    for (int i = 0; i < MAX_PLAYERS; i++) cancel_hold(f, i);
     timer_cancel(f->timer);
     timer_cancel(f->end_timer);
     for (int i = 0; i < f->npriv; i++) free(f->priv[i].line);
@@ -375,6 +387,19 @@ static void score_and_announce(Flow *f)
     if (log_ok) send_log(f);
 }
 
+/* Phong vua ve WAITING: dua nguoi khong con phien ra khoi phong. Quet lai tu dau sau moi
+ * nguoi vi lan gui co the long them nguoi roi; tu cuoi len de chu phong chi doi 1 lan. */
+static void drop_absent(int rid)
+{
+    for (;;) {
+        const Room *r = room_get(rid);
+        int i = r ? r->n - 1 : -1;
+        while (i >= 0 && session_find(r->members[i]) >= 0) i--;
+        if (i < 0) return;
+        room_user_gone(r->members[i]);
+    }
+}
+
 /* Gui PHASE ENDED, diem, file log, phong ve WAITING + ROOM_INFO, giai phong van. */
 static void finish_game(Flow *f)
 {
@@ -390,6 +415,7 @@ static void finish_game(Flow *f)
     free_flow(f);
     if (room_get(rid) == NULL) return;   /* phong da bi xoa: chi con tinh diem */
     room_set_state(rid, ROOM_WAITING);
+    drop_absent(rid);
     r = room_get(rid);
     if (r == NULL || room_info_line(rid, "EVT", line, sizeof line) < 0) return;
     /* chep cid truoc: 1 lan gui co the dong client va xoa thanh vien khoi phong */
@@ -549,6 +575,7 @@ void flow_quit(const char *user)
     GameReport rep;
     int rid = f->room_id;
     int was = g_quitting;          /* flow_quit long nhau (send -> net_close -> on_end) */
+    cancel_hold(f, idx);
     f->left[idx] = 1;              /* tu day khong nhan tin cua van */
     g_quitting = 1;
     game_quit(&f->g, idx, &rep);
@@ -562,6 +589,57 @@ void flow_quit(const char *user)
     }
     flow_after_action(rid);
     g_quitting = was;
+}
+
+/* ---- giu cho khi mat ket noi ---- */
+/* Het han giu cho: nhu chu dong roi van, roi roi phong. Van da ENDED (dang cho
+ * end_timer) thi khong tinh la roi van, finish_game se dua ra khoi phong. */
+static void on_hold_timer(void *arg, long long now)
+{
+    (void)now;
+    Hold *h = arg;
+    char user[USERNAME_MAX + 1];
+    h->timer = 0;
+    if (h->f->g.phase == PHASE_ENDED) return;
+    snprintf(user, sizeof user, "%s", pname(h->f, h->idx));   /* flow_quit co the xoa van */
+    flog(user, "QUIT_GAME", "room=%d via=RECONNECT_TIMEOUT", h->f->room_id);
+    flow_quit(user);
+    room_user_gone(user);
+}
+
+int flow_hold(const char *user)
+{
+    int idx;
+    char line[64];
+    Flow *f = find_user_flow(user, &idx);
+    if (f == NULL) return 0;
+    Hold *h = &f->hold[idx];
+    int held = h->timer != 0;   /* rot tiep truoc khi flow_back kip chay: chi gia han */
+    cancel_hold(f, idx);
+    h->f = f;
+    h->idx = idx;
+    h->timer = timer_add(util_now_ms() + util_scaled_ms(T_RECONNECT), on_hold_timer, h);
+    if (h->timer == 0) return 0;
+    if (held) return 1;
+    gamelog_line(&f->log, "%s mat ket noi", pname(f, idx));
+    snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_DC, pname(f, idx));
+    send_all(f, line);
+    return 1;
+}
+
+void flow_back(const char *user)
+{
+    int idx;
+    char line[64];
+    Flow *f = find_user_flow(user, &idx);
+    /* phien moi co the da bi ngat ngay luc gui ROOM_INFO: van giu cho */
+    if (f == NULL || f->hold[idx].timer == 0 || session_find(user) < 0) return;
+    cancel_hold(f, idx);
+    gamelog_line(&f->log, "%s ket noi lai", pname(f, idx));
+    flog(user, "PLAYER_BACK", "room=%d", f->room_id);
+    snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_BACK, pname(f, idx));
+    for (int i = 0; i < f->g.n; i++)
+        if (i != idx) send_to(f, i, line);
 }
 
 void flow_init(void)

@@ -473,11 +473,22 @@ def t_quit_owner_logout(srv):
 
 
 def t_quit_disconnect(srv):
+    """Mat ket noi: giu cho T_RECONNECT giay, qua han moi la roi van."""
     bots, roles = make_game(srv, FIVE)
     bots["cid"].close()
-    for n in ("ann", "bob", "dan", "eve"):
-        until_eq(bots[n], "EVT|DEATH|cid|%s|QUIT" % roles["cid"][0])
-    expect(srv.wait_log("QUIT_GAME", 2 * SLOW), "thieu log QUIT_GAME")
+    t0 = time.monotonic()
+    here = ("ann", "bob", "dan", "eve")
+    for n in here:
+        until_eq(bots[n], "EVT|PLAYER_DC|cid")
+        expect(not any(l.startswith("EVT|DEATH|") for l in bots[n].hist), "chet ngay khi rot")
+    want = 90 * SCALE
+    for n in here:
+        until_eq(bots[n], "EVT|DEATH|cid|%s|QUIT" % roles["cid"][0], 8.0)
+        if n == here[0]:
+            dt = time.monotonic() - t0
+            expect(abs(dt - want) <= 0.5 * SLOW, "giu cho %.2fs (can %.2fs)" % (dt, want))
+        until_eq(bots[n], "EVT|ROOM_LEAVE|cid|DISCONNECTED")
+    expect(srv.wait_log("QUIT_GAME room=1 via=RECONNECT_TIMEOUT", 2 * SLOW), "thieu log QUIT_GAME")
     del bots["cid"]
     close_all(bots)
 
