@@ -89,6 +89,8 @@ class Referee:
         self.deaths = []            # (ten, nguyen nhan) theo thu tu
         self.died = {}              # chet trong lan doi pha dang xet
         self.winner = None
+        self.hunter = None          # Tho san da chet, dang cho ban
+        self.after_hunter = self.left_now = None    # left_now: co nguoi roi van trong pha nay
         self.new_votes()
 
     def new_votes(self):
@@ -120,12 +122,42 @@ class Referee:
         """Het pha self.phase, sang pha now."""
         eq(self.died, self.expected_deaths(now))
         self.alive -= set(self.died)
+        self.hunter = next((n for n in self.died if self.role[n] == "HUNTER"), self.hunter)
         if "HANGED" in self.died.values() and self.role[self.nominee] == "IDIOT":
             self.winner = "IDIOT"
         self.died = {}
 
+    def next_phase(self):
+        """Muc 6.2: pha phai toi sau self.phase neu van chua ket thuc."""
+        witch = any(self.role[n] == "WITCH" for n in self.alive)
+        return {"ROLE_REVEAL": "NIGHT",
+                "NIGHT": "WITCH" if witch else "DAY_ANNOUNCE",
+                "WITCH": "DAY_ANNOUNCE",
+                "DAY_ANNOUNCE": "HUNTER" if self.hunter else "DISCUSS",
+                "HUNTER": self.after_hunter,
+                "DISCUSS": "NOMINATE",
+                "NOMINATE": "NIGHT" if self.nominee == "-" else "DEFENSE",
+                "DEFENSE": "FINAL_VOTE" if self.nominee in self.alive else "NIGHT",
+                "FINAL_VOTE": "HUNTER" if self.hunter else "NIGHT"}[self.phase]
+
+    def finish(self):
+        """Van chi ket thuc sau khi co nguoi chet, va Tho san cho ban phai duoc ban truoc."""
+        self.settle("ENDED")
+        expect(self.phase in ("DAY_ANNOUNCE", "HUNTER", "FINAL_VOTE") or self.left_now,
+               "van ket thuc ngay sau " + self.phase)
+        expect(self.phase == "HUNTER" or not self.hunter, "ket thuc ma bo qua pha HUNTER")
+        self.trace.append((("ENDED", self.day), frozenset(self.role) - self.alive))
+        return self.winner or spec_winner(self.alive, self.role)
+
     def enter(self, now, day):
         self.settle(now)
+        eq(("sau " + self.phase, now, day),
+           ("sau " + self.phase, self.next_phase(), self.day + (now == "NIGHT")))
+        if now == "HUNTER":
+            self.after_hunter = "DISCUSS" if self.phase == "DAY_ANNOUNCE" else "NIGHT"
+        elif self.phase == "HUNTER":
+            self.hunter = None
+        self.left_now = None
         expect(self.winner is None, "van chay tiep sau khi treo Ke ngoc")
         if now in self.WON_BEFORE:
             expect(spec_winner(self.alive, self.role) is None,
@@ -192,12 +224,13 @@ class Referee:
                 else:
                     self.died[name] = cause
             elif re.match(r"\w+ roi van$", l):     # khac duoi "| da roi van" cua KET QUA TREO
-                self.quit.add(l.split(" ")[0])
+                self.left_now = l.split(" ")[0]
+                self.quit.add(self.left_now)
+                if self.left_now == self.hunter:
+                    self.hunter = None      # roi van thi khong duoc ban
             elif not self.action(l):
                 self.result(l)
-        self.settle("ENDED")
-        self.trace.append((("ENDED", self.day), frozenset(self.role) - self.alive))
-        return self.winner or spec_winner(self.alive, self.role)
+        return self.finish()
 
 
 # ---- van ngau nhien ----
@@ -207,6 +240,8 @@ RAND_HOLD = 90 * RAND_SCALE
 GAME_LIMIT = 90             # giay * SLOW
 SIZES = (5, 7, 8, 9, 10, 12)
 STATS = Counter()
+# It nhat bay nhieu trong ca 6 van (thuc te gap vai lan); viec hiem hon chi in thong ke.
+LEAST = {"SEE": 2, "GUARD": 2, "WOLF_VOTE": 8, "FINAL": 10, "DROP": 5, "BACK": 5}
 
 
 class RandomGame:
@@ -216,7 +251,9 @@ class RandomGame:
     def __init__(self, srv, bots, names, owner, rng, gid):
         self.srv, self.bots, self.names, self.rng, self.gid = srv, bots, names, rng, gid
         self.here, self.away, self.quit = set(names), {}, set()
-        self.dead, self.order, self.must_end = set(), [], False
+        self.dead, self.order = set(), []
+        self.must_end = False       # dong PHASE ke tiep phai la ENDED
+        self.over = False           # server da xong van, bot co the con vai pha chua doc
         self.nominee = self.bite = self.hunter = self.guard = self.guard_prev = None
         self.used = set()
         self.before = acc_rows(srv)
@@ -224,7 +261,7 @@ class RandomGame:
         self.segs = []              # (ten, bot, vi tri dong dau trong hist)
         for n in names:
             b = bots[n]
-            b.pos, b.key = len(b.hist), None
+            b.pos, b.key, b.dead, b.won = len(b.hist), None, set(), False
             self.segs.append((n, b, b.pos))
         self.roles = start_game(srv, {n: bots[n] for n in names}, owner)
         self.role = {n: r for n, (r, _) in self.roles.items()}
@@ -233,11 +270,13 @@ class RandomGame:
         return count_log(self.srv, r"\[%s\] QUIT_GAME .*via=RECONNECT_TIMEOUT" % name)
 
     # -- doc --
-    def note(self, l):
+    def note(self, b, l):
+        """b.dead, b.won: theo dung thu tu dong cua bot do (self.dead gop moi bot)."""
         p = l.split("|")
         kind = p[1] if p[0] == "EVT" else ""
         if kind == "DEATH":
-            self.dead.add(p[2])
+            b.dead.add(p[2])
+            b.won = b.won or p[3:5] == ["IDIOT", "HANGED"]
         elif kind == "NOMINATE_RESULT":
             self.nominee = p[2]
         elif kind == "WITCH_INFO":
@@ -247,7 +286,8 @@ class RandomGame:
         elif kind == "HUNTER_TURN":
             self.hunter = p[2]
         elif kind == "RESYNC":
-            self.dead |= {r.split(":")[0] for r in p[5].split(",") if ":DEAD:" in r}
+            b.dead |= {r.split(":")[0] for r in p[5].split(",") if ":DEAD:" in r}
+        self.dead |= b.dead
 
     def scan(self, b, pre, timeout=5.0):
         """Dong ke tiep (ke ca dong da doc luc cho phan hoi) bat dau bang pre."""
@@ -256,7 +296,7 @@ class RandomGame:
             while b.pos < len(b.hist):
                 l = b.hist[b.pos]
                 b.pos += 1
-                self.note(l)
+                self.note(b, l)
                 if l.startswith(pre):
                     return l
             left = (deadline - time.monotonic()) / SLOW
@@ -271,6 +311,10 @@ class RandomGame:
             if n in self.here and b.key == prev:
                 b.key = phase_of(self.scan(b, "EVT|PHASE|", 5 + T["DISCUSS"] * RAND_SCALE))[:2]
                 got.append(b.key)
+                alive = set(self.names) - b.dead
+                expect(b.key[0] not in Referee.WON_BEFORE
+                       or not (b.won or spec_winner(alive, self.role)),
+                       "%s thay %r sau khi da co ben thang" % (n, b.key))
         expect(got and len(set(got)) == 1, "sau %r cac bot thay pha khac nhau: %r" % (prev, got))
         self.order.append(got[0])
         if self.must_end:
@@ -322,7 +366,7 @@ class RandomGame:
         gone = time.monotonic() - self.away.pop(name)
         b = self.bots[name] = login(self.srv, name)
         eq(reply(b, "PING"), "OK|PING|PONG")
-        b.pos, b.key = 0, None
+        b.pos, b.key, b.dead, b.won = 0, None, set(), False
         if any(l.startswith("EVT|RESYNC|") for l in b.hist):
             self.segs.append((name, b, 0))
             b.key = phase_of(self.scan(b, "EVT|PHASE|"))[:2]
@@ -333,8 +377,10 @@ class RandomGame:
             self.quit.add(name)
             self.dead.add(name)
             STATS["TIMEOUT"] += 1
-        else:
-            self.must_end = True
+        else:       # khong RESYNC, khong bi tinh roi van: van phai da ket thuc that
+            expect(self.srv.wait_log("GAME_END room=1 game=%d " % self.gid, SLOW),
+                   "%s vao lai khong co RESYNC ma van chua ket thuc" % name)
+            self.over = True
 
     # -- ke hoach --
     def plan(self):
@@ -424,10 +470,12 @@ class RandomGame:
 
     def act(self):
         for n, cmds, ev, first in self.plan():
+            if self.over:
+                return
+            if first and self.bots[n].key == self.order[-1]:
+                self.leave(n, ev)
             if self.bots[n].key != self.order[-1]:
                 continue            # vua vao lai, da thay pha sau
-            if first:
-                self.leave(n, ev)
             for line in cmds:
                 if n in self.here and not self.target_gone(line):
                     self.do(n, line)
@@ -441,8 +489,10 @@ class RandomGame:
         while self.order[-1][0] != "ENDED":
             expect(time.monotonic() < deadline, "van khong ket thuc: %r" % self.order[-3:])
             for n in [x for x in self.names if x in self.away]:
-                self.come_back(n)
-            self.act()
+                if not self.over:
+                    self.come_back(n)
+            if not self.over:
+                self.act()
             self.sync()
         ends = {}
         for n in self.names:
@@ -451,10 +501,12 @@ class RandomGame:
                 start = b.pos
                 self.scan(b, "EVT|FILE_END|")
                 ends[n] = b.hist[start:b.pos]
-                self.info = self.scan(b, "EVT|ROOM_INFO|")
+                self.scan(b, "EVT|ROOM_INFO|")
         for n in [x for x in self.names if x in self.away]:
             self.come_back(n)
             expect(n not in self.here, n + " van trong van da ket thuc")
+        # hoi lai sau cung: ROOM_INFO luc het van co the con nguoi vua rot ma server chua biet
+        self.info = reply(self.bots[next(n for n in self.names if n in self.here)], "ROOM_INFO")
         for n in self.quit:
             eq(reply(self.bots[n], "PING"), "OK|PING|PONG")
         return ends
@@ -541,6 +593,12 @@ def check_leak(g, ref):
                [k for k, _ in ref.trace])
 
 
+def index_rows(srv):
+    """Cac dong index.txt, da tach truong: [id, giay ket thuc, ben thang, nguoi choi]."""
+    with open(os.path.join(srv.cwd, "logs", "games", "index.txt"), encoding="ascii") as f:
+        return [l.split("|") for l in f.read().splitlines()]
+
+
 def check_random_game(srv, g, ends):
     """Doi chieu 4 noi: dong bot nhan, log van, index.txt, accounts.txt voi luat."""
     lines = raw_lines(srv, g.gid)
@@ -572,8 +630,7 @@ def check_random_game(srv, g, ends):
         eq((u, after[u]), (u, g.before[u]))
     expect(lines[-n - 1].endswith("| THANG: %s ===" % winner), lines[-n - 1])
     eq(lines[-n:], tail)
-    with open(os.path.join(srv.cwd, "logs", "games", "index.txt"), encoding="ascii") as f:
-        p = f.read().splitlines()[-1].split("|")
+    p = index_rows(srv)[-1]
     eq([p[0]] + p[2:], [str(g.gid), winner, ",".join(index)])
     name, data = "game_%d.log" % g.gid, log_bytes(srv, g.gid)
     for u, got in ends.items():
@@ -581,6 +638,7 @@ def check_random_game(srv, g, ends):
            + ["EVT|FILE_BEGIN|%s|%d" % (name, len(data)), "EVT|FILE_END|" + name])
         expect(g.bots[u].files[name] == data, u + ": file nhan duoc khac file tren server")
     STATS[winner] += 1
+    STATS["ELDER_HIT"] += ref.elder_lives == 1
 
 
 def set_members(bots, info, count, rng):
@@ -617,6 +675,8 @@ def t_random_games(srv):
             raise AssertionError("seed %d, van %d (%d nguoi): %s: %s"
                                  % (seed, gid, count, type(e).__name__, e)) from e
     print("random_games: %s" % ", ".join("%s %d" % kv for kv in sorted(STATS.items())), flush=True)
+    few = {k: STATS[k] for k, n in LEAST.items() if STATS[k] < n}
+    expect(not few, "seed %d: van ngau nhien thu qua it viec: %r" % (seed, few))
     eq(count_log(srv, "DROP_SLOW"), 0)
     close_all(bots)
 
@@ -715,8 +775,7 @@ def cli_play(cl, roles):
 def cli_after(srv, cl, roles):
     """File log, /history, /profile khop du lieu tren server; /exit thoat 0."""
     data, rows = log_bytes(srv), acc_rows(srv)
-    with open(os.path.join(srv.cwd, "logs", "games", "index.txt"), encoding="ascii") as f:
-        end = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(f.read().split("|")[1])))
+    end = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(index_rows(srv)[0][1])))
     for n, c in cl.items():
         role = roles[n][0]
         won = spec_wins(role, "VILLAGE", False)
@@ -767,16 +826,19 @@ def deaf_bot(srv, name):
     return b
 
 
+LONG_CHAT = "x" * 2000
+QUEUED_MIN = 64 * 1024      # it nhat bay nhieu byte phai nam trong hang doi cua server
+
+
 def flood_discuss(here):
     """Moi nguoi chat dong dai sat han muc va PING toi khi thay NOMINATE.
     Tra (PING cham nhat, luc thay NOMINATE, so CHAT duoc nhan)."""
-    text = "x" * 2000
     worst = ok = rounds = 0
     while True:
         t0 = time.monotonic()
         for b in here.values():
             for _ in range(8 if rounds == 0 else 1):
-                send(b, "CHAT|" + text)
+                send(b, "CHAT|" + LONG_CHAT)
         for b in here.values():
             t = time.monotonic()
             eq(reply(b, "PING", 5.0), "OK|PING|PONG")
@@ -791,8 +853,8 @@ def flood_discuss(here):
         time.sleep(max(0, 0.21 - (time.monotonic() - t0)))     # xo hoi 5 token / giay that
 
 
-def server_backlog(srv, bot):
-    """So byte server da gui vao kernel ma bot chua nhan (cot tx_queue)."""
+def kernel_backlog(srv, bot):
+    """So byte server da giao cho kernel ma bot chua nhan (cot tx_queue)."""
     peer = bot.sock.getsockname()[1]
     with open("/proc/net/tcp", encoding="ascii") as f:
         for l in f.readlines()[1:]:
@@ -818,9 +880,12 @@ def t_slow_reader_in_game(srv):
     expect(worst <= SLOW, "PING cham nhat %.2fs" % worst)
     want = T["DISCUSS"] * SCALE
     expect(abs(done - t0 - want) <= SLOW, "DISCUSS %.2fs (can %.2fs)" % (done - t0, want))
-    expect(ok >= 4 * (8 + 3 * want), "chi co %d CHAT duoc nhan" % ok)
-    # chung cu: du lieu cho eve da un lai o server (hoac da bi ngat vi qua 256 KB)
-    expect(count_log(srv, "DROP_SLOW") or server_backlog(srv, deaf) > 0, "eve khong lam un du lieu")
+    # chung cu: du lieu cho eve nhieu hon han cho chua trong kernel hai dau, tuc la da un
+    # trong hang doi cua server (hoac eve da bi ngat vi hang doi qua 256 KB)
+    owed = ok * len("EVT|CHAT|PUBLIC|ann|%s\n" % LONG_CHAT)
+    kernel = kernel_backlog(srv, deaf) + deaf.sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    expect(count_log(srv, "DROP_SLOW") or owed > kernel + QUEUED_MIN,
+           "chi %d byte cho eve (%d CHAT), kernel giu duoc %d" % (owed, ok, kernel))
     # eve co the bi ngat, het han giu cho va roi van: khi do van co the xong som hon
     w = who(roles, "WOLF")[0]
     end = "EVT|GAME_END|VILLAGE"
