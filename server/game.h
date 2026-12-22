@@ -45,6 +45,9 @@ typedef struct {
     int        witch_skipped;
     int        hunter;         /* Tho san cho ban, -1 */
     GamePhase  after_hunter;   /* pha tiep theo sau HUNTER */
+    int        shot_done, shot_target; /* phat ban cho ap dung, -1 */
+    int        nom_vote[MAX_PLAYERS];  /* -2 chua bau, -1 bo qua */
+    int        final_vote[MAX_PLAYERS]; /* FV_* */
 } Game;
 
 typedef struct { int idx; DeathCause cause; } GameDeath;

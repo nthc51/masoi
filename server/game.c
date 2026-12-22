@@ -81,6 +81,8 @@ void game_init_fixed(Game *g, int n, const char *const names[], const Role roles
     g->poisoned = -1;
     g->hunter = -1;
     g->after_hunter = PHASE_DISCUSS;
+    g->shot_target = -1;
+    for (int i = 0; i < MAX_PLAYERS; i++) g->nom_vote[i] = -2;
 }
 
 int game_init(Game *g, int n, const char *const names[],
@@ -193,6 +195,13 @@ static GameErr check_witch(const Game *g, int a)
     return e;
 }
 
+static int has_living_witch(const Game *g)
+{
+    for (int i = 0; i < g->n; i++)
+        if (g->p[i].alive && g->p[i].role == ROLE_WITCH) return 1;
+    return 0;
+}
+
 /* Con binh nao dung duoc dem nay khong. */
 static int witch_has_work(const Game *g)
 {
@@ -243,7 +252,18 @@ static void enter_night(Game *g)
     g->hunter = -1;
 }
 
-/* Nguoi nhieu phieu Soi nhat; -1 neu hoa hoac khong ai bo phieu. */
+/* Nguoi nhieu phieu nhat (>= 1); -1 neu hoa hoac khong ai co phieu. */
+static int top_unique(const int cnt[], int n)
+{
+    int best = -1, top = 0, tie = 0;
+    for (int i = 0; i < n; i++) {
+        if (cnt[i] > top) { best = i; top = cnt[i]; tie = 0; }
+        else if (top > 0 && cnt[i] == top) tie = 1;
+    }
+    return tie ? -1 : best;
+}
+
+/* Nguoi Soi chon can; -1 neu hoa hoac khong ai bo phieu. */
 static int tally_bite(const Game *g)
 {
     int cnt[MAX_PLAYERS] = { 0 };
@@ -252,12 +272,7 @@ static int tally_bite(const Game *g)
         if (g->p[i].alive && game_is_wolf(g->p[i].role) && alive_target(g, t))
             cnt[t]++;
     }
-    int best = -1, top = 0, tie = 0;
-    for (int i = 0; i < g->n; i++) {
-        if (cnt[i] > top) { best = i; top = cnt[i]; tie = 0; }
-        else if (top > 0 && cnt[i] == top) tie = 1;
-    }
-    return tie ? -1 : best;
+    return top_unique(cnt, g->n);
 }
 
 /* Chet, lat vai; Tho san (chua roi van) duoc cho ban. */
@@ -294,10 +309,7 @@ static void resolve_night(Game *g, GameReport *rep)
 static void advance_night(Game *g, GameReport *rep)
 {
     g->bite = tally_bite(g);
-    int witch = 0;
-    for (int i = 0; i < g->n; i++)
-        if (g->p[i].alive && g->p[i].role == ROLE_WITCH) witch = 1;
-    if (witch && witch_has_work(g)) {
+    if (has_living_witch(g) && witch_has_work(g)) {
         g->phase = PHASE_WITCH;
         rep->bite = g->bite;            /* bao ca khi nguoi do duoc bao ve */
     } else {
@@ -326,46 +338,108 @@ static int night_done(const Game *g)
 
 static int witch_done(const Game *g)
 {
-    if (g->witch_skipped || !witch_has_work(g)) return 1;
-    for (int i = 0; i < g->n; i++)
-        if (g->p[i].alive && g->p[i].role == ROLE_WITCH) return 0;
+    return g->witch_skipped || !witch_has_work(g) || !has_living_witch(g);
+}
+
+/* ---- thang thua (muc 6.6) ---- */
+Winner game_check_win(const Game *g)
+{
+    if (g->winner == WIN_IDIOT) return WIN_IDIOT;   /* xet truoc moi dieu kien */
+    int wolves = 0, others = 0;
+    for (int i = 0; i < g->n; i++) {
+        if (!g->p[i].alive) continue;
+        if (game_is_wolf(g->p[i].role)) wolves++;
+        else others++;
+    }
+    if (wolves == 0) return WIN_VILLAGE;
+    return wolves >= others ? WIN_WOLVES : WIN_NONE;
+}
+
+/* Co ben thang thi ket thuc van. */
+static int end_if_won(Game *g)
+{
+    Winner w = game_check_win(g);
+    if (w == WIN_NONE) return 0;
+    g->winner = w;
+    g->phase = PHASE_ENDED;
     return 1;
 }
 
-/* ---- Task 3: ban ngay, tho san, roi van, trinh tu pha, chat (stub) ---- */
+static void end_or(Game *g, GamePhase next)
+{
+    if (end_if_won(g)) return;
+    if (next == PHASE_NIGHT) enter_night(g);
+    else g->phase = next;
+}
+
+/* ---- ban ngay va Tho san (muc 6.4, 6.5) ---- */
 GameErr game_nominate(Game *g, int a, int t)
 {
-    (void)g; (void)a; (void)t;
-    return GE_WRONG_PHASE;
+    GameErr e = check_actor(g, a, PHASE_NOMINATE);
+    if (e != GE_OK) return e;
+    if (g->nom_vote[a] != -2) return GE_ALREADY;
+    if (t != -1 && (!alive_target(g, t) || t == a)) return GE_BAD_TARGET;
+    g->nom_vote[a] = t;
+    return GE_OK;
 }
 
 GameErr game_final(Game *g, int a, int fv)
 {
-    (void)g; (void)a; (void)fv;
-    return GE_WRONG_PHASE;
+    GameErr e = check_actor(g, a, PHASE_FINAL_VOTE);
+    if (e != GE_OK) return e;
+    if (a == g->nominee) return GE_WRONG_ROLE;
+    if (g->final_vote[a] != FV_NONE) return GE_ALREADY;
+    if (!alive_target(g, g->nominee) || (fv != FV_HANG && fv != FV_SPARE))
+        return GE_BAD_TARGET;
+    g->final_vote[a] = fv;
+    return GE_OK;
 }
 
+/* Tho san da chet van ban duoc: khong kiem tra con song. */
 GameErr game_shoot(Game *g, int a, int t)
 {
-    (void)g; (void)a; (void)t;
-    return GE_WRONG_PHASE;
+    if (a < 0 || a >= g->n) return GE_NOT_IN_GAME;
+    if (g->phase != PHASE_HUNTER) return GE_WRONG_PHASE;
+    if (a != g->hunter) return GE_WRONG_ROLE;
+    if (g->shot_done) return GE_ALREADY;
+    if (!alive_target(g, t) || t == a) return GE_BAD_TARGET;
+    g->shot_done = 1;
+    g->shot_target = t;
+    return GE_OK;
 }
 
-void game_quit(Game *g, int a, GameReport *rep)
+/* ---- ket thuc som ---- */
+static int nominate_done(const Game *g)
 {
-    (void)g; (void)a; (void)rep;
+    for (int i = 0; i < g->n; i++)
+        if (g->p[i].alive && g->nom_vote[i] == -2) return 0;
+    return 1;
 }
 
-/* Cac pha ban ngay va HUNTER: Task 3 */
+static int final_done(const Game *g)
+{
+    if (!alive_target(g, g->nominee)) return 1;
+    for (int i = 0; i < g->n; i++)
+        if (i != g->nominee && g->p[i].alive && g->final_vote[i] == FV_NONE)
+            return 0;
+    return 1;
+}
+
 int game_phase_done(const Game *g)
 {
     switch (g->phase) {
-    case PHASE_NIGHT: return night_done(g);
-    case PHASE_WITCH: return witch_done(g);
-    default:          return 0;
+    case PHASE_NIGHT:      return night_done(g);
+    case PHASE_WITCH:      return witch_done(g);
+    case PHASE_HUNTER:     return g->hunter < 0 || g->shot_done;
+    case PHASE_NOMINATE:   return nominate_done(g);
+    case PHASE_DEFENSE:    return !alive_target(g, g->nominee);
+    case PHASE_FINAL_VOTE: return final_done(g);
+    case PHASE_ENDED:      return 1;
+    default:               return 0;     /* cac pha chay het gio */
     }
 }
 
+/* ---- trinh tu pha ---- */
 static void report_init(GameReport *rep, GamePhase from)
 {
     memset(rep, 0, sizeof *rep);
@@ -375,28 +449,145 @@ static void report_init(GameReport *rep, GamePhase from)
     rep->winner = WIN_NONE;
 }
 
+static void enter_hunter(Game *g, GamePhase after)
+{
+    g->shot_done = 0;
+    g->shot_target = -1;
+    g->after_hunter = after;
+    g->phase = PHASE_HUNTER;
+}
+
+static void advance_day_announce(Game *g)
+{
+    if (g->hunter >= 0) enter_hunter(g, PHASE_DISCUSS); /* ban truoc, xet sau */
+    else end_or(g, PHASE_DISCUSS);
+}
+
+static void advance_discuss(Game *g)
+{
+    for (int i = 0; i < MAX_PLAYERS; i++) g->nom_vote[i] = -2;
+    g->phase = PHASE_NOMINATE;
+}
+
+/* Phieu cua nguoi chet va phieu cho nguoi chet khong duoc dem. */
+static void advance_nominate(Game *g, GameReport *rep)
+{
+    int cnt[MAX_PLAYERS] = { 0 };
+    for (int i = 0; i < g->n; i++) {
+        if (!g->p[i].alive) continue;
+        rep->votes[i] = g->nom_vote[i];
+        if (alive_target(g, g->nom_vote[i])) cnt[g->nom_vote[i]]++;
+    }
+    int top = top_unique(cnt, g->n);
+    rep->nominee = top;
+    if (top < 0) {
+        enter_night(g);
+        return;
+    }
+    g->nominee = top;
+    g->phase = PHASE_DEFENSE;
+}
+
+static void advance_defense(Game *g)
+{
+    if (!alive_target(g, g->nominee)) {
+        enter_night(g);
+        return;
+    }
+    for (int i = 0; i < MAX_PLAYERS; i++) g->final_vote[i] = FV_NONE;
+    g->phase = PHASE_FINAL_VOTE;
+}
+
+static void hang_player(Game *g, int t, GameReport *rep)
+{
+    rep->hanged = t;
+    kill_player(g, t, DC_HANGED, rep);
+    if (g->p[t].role == ROLE_IDIOT) {
+        g->winner = WIN_IDIOT;
+        g->phase = PHASE_ENDED;
+    } else if (g->hunter >= 0) {
+        enter_hunter(g, PHASE_NIGHT);
+    } else {
+        end_or(g, PHASE_NIGHT);
+    }
+}
+
+static void advance_final(Game *g, GameReport *rep)
+{
+    for (int i = 0; i < g->n; i++) {
+        int fv = g->p[i].alive && i != g->nominee ? g->final_vote[i] : FV_NONE;
+        rep->votes[i] = fv;
+        rep->hang += fv == FV_HANG;
+        rep->spare += fv == FV_SPARE;
+    }
+    if (alive_target(g, g->nominee) && rep->hang > rep->spare)
+        hang_player(g, g->nominee, rep);
+    else
+        end_or(g, PHASE_NIGHT);
+}
+
+static void advance_hunter(Game *g, GameReport *rep)
+{
+    if (g->hunter >= 0 && g->shot_done && alive_target(g, g->shot_target))
+        kill_player(g, g->shot_target, DC_SHOT, rep);
+    g->hunter = -1;
+    end_or(g, g->after_hunter);
+}
+
 void game_advance(Game *g, GameReport *rep)
 {
     report_init(rep, g->phase);
     switch (g->phase) {
-    case PHASE_ROLE_REVEAL: enter_night(g); break;
-    case PHASE_NIGHT:       advance_night(g, rep); break;
-    case PHASE_WITCH:       resolve_night(g, rep); break;
-    default:                break;     /* Task 3 */
+    case PHASE_ROLE_REVEAL:  enter_night(g); break;
+    case PHASE_NIGHT:        advance_night(g, rep); break;
+    case PHASE_WITCH:        resolve_night(g, rep); break;
+    case PHASE_DAY_ANNOUNCE: advance_day_announce(g); break;
+    case PHASE_HUNTER:       advance_hunter(g, rep); break;
+    case PHASE_DISCUSS:      advance_discuss(g); break;
+    case PHASE_NOMINATE:     advance_nominate(g, rep); break;
+    case PHASE_DEFENSE:      advance_defense(g); break;
+    case PHASE_FINAL_VOTE:   advance_final(g, rep); break;
+    default:                 break;      /* ENDED: khong doi */
     }
     rep->to = g->phase;
+    rep->winner = g->winner;
 }
 
+/* ---- roi van (muc 6.7) ---- */
+void game_quit(Game *g, int a, GameReport *rep)
+{
+    report_init(rep, g->phase);
+    rep->winner = g->winner;
+    if (a < 0 || a >= g->n || g->phase == PHASE_ENDED || g->p[a].quit) return;
+
+    g->p[a].quit = 1;
+    if (g->hunter == a) {                /* roi van thi khong duoc ban */
+        g->hunter = -1;
+        g->shot_target = -1;
+    }
+    if (!g->p[a].alive) return;
+
+    g->wolf_vote[a] = -1;
+    kill_player(g, a, DC_QUIT, rep);
+    /* Con Tho san cho ban thi ban truoc, xet thang khi roi pha HUNTER. */
+    if (g->phase != PHASE_HUNTER && g->hunter < 0) end_if_won(g);
+    rep->to = g->phase;
+    rep->winner = g->winner;
+}
+
+/* ---- kenh chat ---- */
 ChatChan game_chat_channel(const Game *g, int a)
 {
-    (void)g; (void)a;
-    return CH_NONE;
-}
-
-Winner game_check_win(const Game *g)
-{
-    (void)g;
-    return WIN_NONE;
+    if (a < 0 || a >= g->n) return CH_NONE;
+    if (!g->p[a].alive) return CH_DEAD;
+    switch (g->phase) {
+    case PHASE_ROLE_REVEAL:
+    case PHASE_NIGHT:
+    case PHASE_WITCH:   return game_is_wolf(g->p[a].role) ? CH_WOLF : CH_NONE;
+    case PHASE_DEFENSE: return a == g->nominee ? CH_PUBLIC : CH_NONE;
+    case PHASE_ENDED:   return CH_NONE;
+    default:            return CH_PUBLIC;
+    }
 }
 
 /* ---- Task 4: tinh diem (stub) ---- */
