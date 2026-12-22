@@ -330,6 +330,20 @@ static const char *winner_name(Winner w)
     }
 }
 
+/* Them van vao chi muc lich su (ca nguoi da roi); loi khong anh huong van. */
+static void add_history(const Flow *f, const int won[], const int olds[], const int news[])
+{
+    GameHistRow rows[MAX_PLAYERS];
+    for (int i = 0; i < f->g.n; i++) {
+        rows[i].name = pname(f, i);
+        rows[i].role = game_role_name(f->g.p[i].role);
+        rows[i].won = won[i];
+        rows[i].delta = news[i] - olds[i];
+    }
+    if (gamelog_index_add(f->game_id, winner_name(f->g.winner), rows, f->g.n) != 0)
+        flog(NULL, "ERROR", "khong ghi duoc lich su van %d", f->game_id);
+}
+
 /* Tinh diem moi nguoi (ca nguoi da roi), ghi file 1 lan, ghi va dong log van, roi gui
  * GAME_END + GAME_RESULT + file log. */
 static void score_and_announce(Flow *f)
@@ -346,6 +360,7 @@ static void score_and_announce(Flow *f)
     }
     if (acc_record_results(names, won, news, f->g.n) != ACC_OK)
         flog(NULL, "ERROR", "khong ghi duoc %s (van %d)", ACCOUNTS_FILE, f->game_id);
+    add_history(f, won, olds, news);
     flow_log_end(&f->log, &f->g, winner_name(f->g.winner), won, olds, news);
     int log_ok = close_log(f);
     snprintf(line, sizeof line, "EVT|%s|%s", EV_GAME_END, winner_name(f->g.winner));

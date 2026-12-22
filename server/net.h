@@ -17,7 +17,8 @@ void net_set_wakeup_fd(int fd);
 int  net_poll_once(int timeout_ms);         /* 1 vong poll; -1 neu poll loi (khong phai EINTR) */
 /* on_open: sau khi accept vao slot. on_close: dung 1 lan, ngay luc net_close
  * danh dau dong (truoc khi slot duoc don), ke ca khi dong do EOF/loi/DROP_SLOW.
- * Khong goi cho ket noi bi tu choi SERVER_FULL, cung khong goi tu net_shutdown.
+ * Khong goi cho ket noi bi tu choi SERVER_FULL. net_shutdown cung goi on_close
+ * cho moi ket noi con mo.
  * Hook KHONG duoc goi net_send_line/net_close tren chinh cid do. */
 typedef void (*net_conn_fn)(int cid);
 void net_set_hooks(net_conn_fn on_open, net_conn_fn on_close);

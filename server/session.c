@@ -17,13 +17,52 @@ static char g_user[MAX_CLIENTS][USERNAME_MAX + 1];   /* "" = chua dang nhap */
 static char g_taken[MAX_CLIENTS];   /* 1 = phien bi tiep quan, on_close khong goi on_end */
 static session_user_fn g_on_end, g_on_login;
 
+/* token tinh bang mili-token (1 token = 1000): 1 ms hoi RATE_PER_SEC */
+#define BUCKET_FULL (RATE_BURST * 1000LL)
+static struct {
+    long long tokens, last_ms;
+    int       refusals;      /* so lan tu choi lien tiep, toi da 2 */
+} g_rate[MAX_CLIENTS];
+
 static int valid_cid(int cid) { return cid >= 0 && cid < MAX_CLIENTS; }
+
+static void rate_reset(int cid)
+{
+    g_rate[cid].tokens = BUCKET_FULL;
+    g_rate[cid].last_ms = 0;
+    g_rate[cid].refusals = 0;
+}
+
+int session_rate_ok(int cid, long long now_ms)
+{
+    if (!valid_cid(cid)) return 0;
+    long long dt = now_ms - g_rate[cid].last_ms;
+    if (dt > 0) {
+        if (dt > BUCKET_FULL) dt = BUCKET_FULL;          /* tranh tran khi nhan */
+        g_rate[cid].tokens += dt * RATE_PER_SEC;
+        if (g_rate[cid].tokens > BUCKET_FULL) g_rate[cid].tokens = BUCKET_FULL;
+        g_rate[cid].last_ms = now_ms;
+    }
+    if (g_rate[cid].tokens >= 1000) {
+        g_rate[cid].tokens -= 1000;
+        g_rate[cid].refusals = 0;
+        return 1;
+    }
+    if (g_rate[cid].refusals < 2) g_rate[cid].refusals++;
+    return 0;
+}
+
+int session_rate_first_refusal(int cid)
+{
+    return valid_cid(cid) && g_rate[cid].refusals == 1;
+}
 
 void session_init(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) {
         g_user[i][0] = '\0';
         g_taken[i] = 0;
+        rate_reset(i);
     }
 }
 
@@ -81,6 +120,7 @@ void session_on_open(int cid)
     if (valid_cid(cid)) {
         g_user[cid][0] = '\0';
         g_taken[cid] = 0;
+        rate_reset(cid);
     }
     session_log(cid, "CONNECT", "%s", "");
 }

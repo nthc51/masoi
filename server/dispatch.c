@@ -35,6 +35,7 @@ static const struct {
     [CMD_PROFILE]     = { CMD_PROFILE,     cmd_profile },
     [CMD_LEADERBOARD] = { CMD_LEADERBOARD, cmd_leaderboard },
     [CMD_ONLINE]      = { CMD_ONLINE,      cmd_online },
+    [CMD_HISTORY]     = { CMD_HISTORY,     cmd_history },
     [CMD_ROOM_CREATE] = { CMD_ROOM_CREATE, cmd_room_create },
     [CMD_ROOM_LIST]   = { CMD_ROOM_LIST,   cmd_room_list },
     [CMD_ROOM_INFO]   = { CMD_ROOM_INFO,   cmd_room_info },

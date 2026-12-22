@@ -68,6 +68,36 @@ static int connect_client(int port)
 
 static void rounds(int n) { for (int i = 0; i < n; i++) net_poll_once(100); }
 
+/* Xo token CHAT/WOLF_VOTE: thoi gian do nguoi goi dua vao nen xac dinh. */
+static int take(int cid, long long now, int tries)
+{
+    int ok = 0;
+    for (int i = 0; i < tries; i++) ok += session_rate_ok(cid, now);
+    return ok;
+}
+
+static void test_rate(void)
+{
+    long long t = 5000000;
+    session_on_open(100);
+    session_on_open(101);
+    CHECK(take(100, t, RATE_BURST) == RATE_BURST);
+    CHECK(session_rate_ok(100, t) == 0);             /* lan 11 */
+    CHECK(session_rate_first_refusal(100) == 1);
+    CHECK(session_rate_ok(100, t + 100) == 0);       /* moi duoc nua token */
+    CHECK(session_rate_first_refusal(100) == 0);     /* cung dot */
+    CHECK(take(100, t + 200, 3) == 1);               /* 200 ms: dung 1 */
+    CHECK(session_rate_first_refusal(100) == 0);
+    CHECK(session_rate_ok(100, t + 400) == 1);
+    CHECK(session_rate_ok(100, t + 400) == 0);
+    CHECK(session_rate_first_refusal(100) == 1);     /* dot moi sau lan duoc */
+    CHECK(take(100, t + 3600000LL, 50) == RATE_BURST);
+    CHECK(take(101, t, 50) == RATE_BURST);           /* cid khac khong anh huong */
+    session_on_open(100);                            /* ket noi moi: day lai */
+    CHECK(take(100, t + 3600000LL, 50) == RATE_BURST);
+    CHECK(session_rate_ok(-1, t) == 0);
+}
+
 int main(void)
 {
     int lfd = net_listen(0);
@@ -105,6 +135,7 @@ int main(void)
     close(fa);
     close(fb);
     net_shutdown();
+    test_rate();
     printf("test_session_takeover: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;
 }

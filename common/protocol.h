@@ -42,6 +42,7 @@ int proto_split(char *line, char **fields, int max_fields);
     X(PROFILE,     0, 1, 1, 0) \
     X(LEADERBOARD, 0, 0, 1, 0) \
     X(ONLINE,      0, 0, 1, 0) \
+    X(HISTORY,     0, 0, 1, 0) \
     X(ROOM_CREATE,   1, 1, 1, 1) \
     X(ROOM_LIST,     0, 0, 1, 0) \
     X(ROOM_INFO,     0, 0, 1, 0) \

@@ -9,6 +9,7 @@
 #include "../common/protocol.h"
 #include "../common/util.h"
 #include "account.h"
+#include "gamelog.h"
 #include "net.h"
 #include "session.h"
 
@@ -152,6 +153,17 @@ void cmd_leaderboard(int cid, char **f, int nf)
         if (w > 0) len += (size_t)w;
     }
     net_sendf(cid, "OK|%s|%d|%s", proto_cmd_info(CMD_LEADERBOARD)->name, n, body);
+}
+
+/* HISTORY: cac van gan nhat cua chinh nguoi gui (ten lay tu phien). */
+void cmd_history(int cid, char **f, int nf)
+{
+    (void)f;
+    (void)nf;
+    const char *me = session_user(cid);          /* dispatch da kiem tra auth */
+    char body[HISTORY_SIZE * 96 + 1];
+    int n = me ? gamelog_history(me, body, sizeof body) : 0;
+    net_sendf(cid, "OK|%s|%d|%s", proto_cmd_info(CMD_HISTORY)->name, n, n > 0 ? body : "");
 }
 
 /* ONLINE: gom ten vao dong cho toi khi them ten nua se vuot MAX_LINE */

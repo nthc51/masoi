@@ -88,8 +88,11 @@ static void log_final(GameLog *gl, const Game *g, const GameReport *rep, int nom
         m += (size_t)snprintf(list + m, sizeof list - m, "%s%s:%s", m ? "," : "",
                               pname(g, i), fv == FV_HANG ? FINAL_HANG : FINAL_SPARE);
     }
-    gamelog_line(gl, "KET QUA TREO: %s | TREO %d THA %d | %s | %s", pname(g, nominee),
-                 rep->hang, rep->spare, rep->hanged >= 0 ? VERDICT_HANGED : VERDICT_SPARED, list);
+    /* roi van giua FINAL_VOTE: khong treo duoc nua */
+    int gone = rep->hanged < 0 && nominee >= 0 && !g->p[nominee].alive;
+    gamelog_line(gl, "KET QUA TREO: %s | TREO %d THA %d | %s | %s%s", pname(g, nominee),
+                 rep->hang, rep->spare, rep->hanged >= 0 ? VERDICT_HANGED : VERDICT_SPARED, list,
+                 gone ? " | da roi van" : "");
 }
 
 static void log_phase(GameLog *gl, const Game *g)

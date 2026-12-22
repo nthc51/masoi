@@ -10,5 +10,6 @@ void cmd_chpass(int cid, char **f, int nf);
 void cmd_profile(int cid, char **f, int nf);
 void cmd_leaderboard(int cid, char **f, int nf);
 void cmd_online(int cid, char **f, int nf);
+void cmd_history(int cid, char **f, int nf);
 
 #endif

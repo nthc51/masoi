@@ -10,7 +10,7 @@
 static const char HELP_TEXT[] =
     "Lenh: /ping  /raw <dong giao thuc>  /help  /exit (thoat)\n"
     "Tai khoan: /register <ten> <mk>  /login <ten> <mk>  /logout\n"
-    "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online\n"
+    "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online  /history\n"
     "Phong: /rooms  /create <ten phong>  /info  /roles  /leave\n"
     "       /join <id>  /cancel  /accept <ten>  /reject <ten>\n"
     "       /invite <ten>  /agree <id>  /decline <id>  /kick <ten>\n"
@@ -62,6 +62,7 @@ static const AcctCmd ACCT_CMDS[] = {
     { "profile",  "PROFILE",     "Dung: /profile [ten]",             0, 1, 0 },
     { "top",      "LEADERBOARD", "Dung: /top",                       0, 0, 0 },
     { "online",   "ONLINE",      "Dung: /online",                    0, 0, 0 },
+    { "history",  "HISTORY",     "Dung: /history",                   0, 0, 0 },
     { "rooms",    "ROOM_LIST",   "Dung: /rooms",                     0, 0, 0 },
     { "create",   "ROOM_CREATE", "Dung: /create <ten phong>",        1, 1, 1 },
     { "info",     "ROOM_INFO",   "Dung: /info",                      0, 0, 0 },

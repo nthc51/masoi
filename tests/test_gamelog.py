@@ -14,7 +14,7 @@ import sys
 from test_game_flow import (ENV, FIVE, SEVEN, USERS, acc_rows, all_phase, check_no_leak,
                             close_all, count_log, drain, eq, five_roles, make_game,
                             reply, room_with, run_suite, send, seven_roles, start_game,
-                            until_eq, until_pre, wait_phase, who)
+                            until_eq, until_pre, wait_phase, who, login)
 from test_net import client_cmd, read_until
 from wwtest import SLOW, Server, expect
 
@@ -271,6 +271,89 @@ def t_void_vote(srv):
     close_all(bots)
 
 
+def history(bot):
+    """HISTORY cua bot -> list muc [id, end, winner, vai, WIN/LOSE, diem(int)]."""
+    p = reply(bot, "HISTORY").split("|", 3)
+    eq(p[:2], ["OK", "HISTORY"])
+    rows = [e.split(":") for e in p[3].split(",")] if p[3] else []
+    eq(int(p[2]), len(rows))
+    for r in rows:
+        eq(len(r), 6)
+        r[5] = int(r[5])
+    return rows
+
+
+def game_results(bot):
+    """{ten: (vai, WIN/LOSE, diem)} tu cac EVT|GAME_RESULT bot da nhan."""
+    out = {}
+    for l in bot.hist:
+        if l.startswith("EVT|GAME_RESULT|"):
+            p = l.split("|")
+            out[p[2]] = (p[3], p[4], int(p[5]))
+    return out
+
+
+def two_games(srv):
+    """Van 1: Soi roi van; van 2 (phong 2): choi toi khi treo Soi. Tra 2 bang ket qua."""
+    bots, roles = make_game(srv, FIVE)
+    here = wolf_quits(bots, roles)
+    first = game_results(bots[here[0]])
+    close_all(bots)
+    bots = room_with(srv, FIVE, 2)
+    here = village_win(bots, start_game(srv, bots))
+    second = game_results(bots[here[0]])
+    close_all(bots)
+    return first, second
+
+
+def check_history(srv, first, second):
+    bots = {n: login(srv, n) for n in FIVE + ["fay"]}
+    eq(history(bots["fay"]), [])
+    for n in FIVE:
+        rows = history(bots[n])
+        eq([r[0] for r in rows], ["2", "1"])
+        for r, res in zip(rows, (second, first)):
+            expect(r[1].isdigit() and int(r[1]) > 0, r)
+            eq((r[2], tuple(r[3:6])), ("VILLAGE", res[n]))
+    close_all(bots)
+
+
+def t_history(srv):
+    b = login(srv, "ann")
+    eq(reply(b, "HISTORY"), "OK|HISTORY|0|")
+    b.close()
+    first, second = two_games(srv)
+    eq(sorted(first), FIVE)
+    check_history(srv, first, second)
+    with restarted(srv) as srv2:
+        check_history(srv2, first, second)
+        bots, roles = make_game(srv2, FIVE)      # van 3 bi huy: khong vao lich su
+        all_phase(bots, "NIGHT", 1)
+        eq(srv2.stop(), 0)
+        close_all(bots)
+        with restarted(srv2) as srv3:
+            check_history(srv3, first, second)
+
+
+def t_log_nominee_left(srv):
+    """Nguoi len gian roi van giua FINAL_VOTE: dong KET QUA TREO ghi ro."""
+    bots, roles = make_game(srv, FIVE)
+    w, s, g, v1, v2 = five_roles(roles)
+    all_phase(bots, "NOMINATE", 1)
+    for n in FIVE:
+        t = w if n == v2 else v2
+        eq(reply(bots[n], "NOMINATE|" + t), "OK|NOMINATE|" + t)
+    all_phase(bots, "FINAL_VOTE", 1)
+    eq(reply(bots[w], "FINAL|HANG"), "OK|FINAL|HANG")
+    eq(reply(bots[v2], "QUIT_GAME"), "OK|QUIT_GAME")
+    wait_phase(bots[w], "NIGHT", 2)
+    in_order(events(srv), ["--- NGAY 1: FINAL_VOTE ---", v2 + " roi van",
+                           "CHET: %s (VILLAGER) QUIT" % v2,
+                           "KET QUA TREO: %s | TREO 1 THA 0 | SPARED | %s:HANG | da roi van"
+                           % (v2, w), "--- DEM 2: NIGHT ---"])
+    close_all(bots)
+
+
 def t_restart_keeps_logs(srv):
     bots, roles = make_game(srv, FIVE)
     wolf_quits(bots, roles)
@@ -319,7 +402,8 @@ def t_no_log_dir(srv):
         for n in here:
             eq(sum(l.startswith("EVT|GAME_RESULT|") for l in bots[n].hist), 5)
             expect(not any(l.startswith("EVT|FILE_") for l in bots[n].hist), n + " nhan FILE_")
-        expect(count_log(srv2, r"ERROR .*van 1\b") == 1, "server.log: can 1 dong ERROR cua van 1")
+        expect(count_log(srv2, r"ERROR .*log van 1\b") == 1, "can 1 dong ERROR log van 1")
+        expect(count_log(srv2, r"ERROR .*lich su van 1\b") == 1, "can 1 dong ERROR lich su")
         close_all(bots)
 
 
@@ -368,7 +452,7 @@ def t_client_saves(srv):
 
 TESTS = [t_log_full_game, t_log_witch_hunter, t_log_elder_and_bitten, t_file_to_all,
          t_quit_winner_loses, t_void_vote, t_restart_keeps_logs, t_shutdown_mid_game,
-         t_no_log_dir, t_client_saves]
+         t_no_log_dir, t_client_saves, t_history, t_log_nominee_left]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_gamelog", TESTS))

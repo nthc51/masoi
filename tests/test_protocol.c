@@ -291,6 +291,8 @@ static void test_cmd_translate_account(void)
     CHECK(tr("/profile bob", out, n, "PROFILE|bob"));
     CHECK(tr("/top", out, n, "LEADERBOARD"));
     CHECK(tr("/online", out, n, "ONLINE"));
+    CHECK(tr("/history", out, n, "HISTORY"));
+    CHECK(cmd_translate("/history x", "", out, n) == CL_LOCAL_ERR);
     CHECK(tr("/login   bob    secret1  ", out, n, "LOGIN|bob|secret1"));
     CHECK(cmd_translate("/login bob", "", out, n) == CL_LOCAL_ERR
           && strncmp(out, "Dung: /login", 12) == 0);
@@ -340,7 +342,7 @@ static void test_cmd_translate_room(void)
 static void test_client_matches_protocol(void)
 {
     static const char *const slash[] = { "ping", "register", "login", "logout",
-        "chpass", "profile", "top", "online", "rooms", "create", "info", "roles",
+        "chpass", "profile", "top", "online", "history", "rooms", "create", "info", "roles",
         "leave", "join", "cancel", "accept", "reject", "invite", "agree",
         "decline", "kick", "role", "start", "bite", "wsee", "see", "guard",
         "save", "poison", "pass", "nominate", "noone", "hang", "spare", "shoot", "quit" };

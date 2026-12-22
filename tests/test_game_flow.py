@@ -7,6 +7,7 @@ Moi test co server rieng (id phong/van bat dau tu 1); 12 tai khoan seed 1 lan.
 """
 import os
 import re
+import select
 import shutil
 import sys
 import tempfile
@@ -817,11 +818,84 @@ def t_quit_after_end(srv):
     close_all(bots)
 
 
+def flood(bot, line, n):
+    """Gui n dong 'line' lien mot mach, VUA GUI VUA DOC (hang doi cua chinh bot khong
+    day), toi khi du n phan hoi. Tra (so OK, so RATE_LIMIT)."""
+    data = memoryview((line + "\n").encode("ascii") * n)
+    sock, buf, sent, ok, refused = bot.sock, bot.buf, 0, 0, 0
+    sock.setblocking(False)
+    deadline = time.monotonic() + 30 * SLOW
+    while ok + refused < n:
+        expect(time.monotonic() < deadline, "flood het gio: %d + %d" % (ok, refused))
+        r, w, _ = select.select([sock], [sock] if sent < len(data) else [], [], 1.0)
+        if w:
+            sent += sock.send(data[sent:sent + 65536])
+        if not r:
+            continue
+        chunk = sock.recv(65536)
+        expect(chunk, "server ngat nguoi gui: %d + %d" % (ok, refused))
+        *lines, buf = (buf + chunk).split(b"\n")
+        for raw in lines:
+            text = raw.decode("ascii")
+            bot.hist.append(text)
+            ok += text == "OK|CHAT"
+            refused += text.startswith("ERR|CHAT|RATE_LIMIT|")
+    bot.buf = buf
+    sock.setblocking(True)
+    return ok, refused
+
+
+def t_chat_flood(srv):
+    """Review Focus 5: spam chat khong lam nguoi khac bi ngat; sau 1 giay chat lai duoc."""
+    bots, roles = make_game(srv, FIVE)
+    all_phase(bots, "DISCUSS", 1)
+    x = bots["bob"]
+    text = "flood " + "x" * 94
+    t0 = time.monotonic()
+    ok, refused = flood(x, "CHAT|" + text, 20000)
+    elapsed = time.monotonic() - t0
+    limit = 10 + 5 * elapsed + 1
+    expect(10 <= ok <= limit, "OK = %d (%.2fs)" % (ok, elapsed))
+    time.sleep(1.0)          # token tinh theo giay that, khong nhan SCALE / SLOW
+    eq(reply(x, "CHAT|het"), "OK|CHAT")
+    for n, b in bots.items():
+        until_seen(b, "EVT|CHAT|PUBLIC|bob|het", 5.0)
+        got = b.hist.count("EVT|CHAT|PUBLIC|bob|" + text)
+        expect(got == ok, "%s nhan %d dong, server chap nhan %d" % (n, got, ok))
+        eq(reply(b, "PING"), "OK|PING|PONG")
+    eq(count_log(srv, "DROP_SLOW"), 0)
+    logged = count_log(srv, r"\[bob\] RATE_LIMIT CHAT")
+    expect(1 <= logged < refused / 10, "RATE_LIMIT %d dong / %d lan tu choi" % (logged, refused))
+    eq(count_log(srv, "ACCESS_DENIED"), 0)
+    close_all(bots)
+
+
+def t_vote_rate_limit(srv):
+    """Phieu can dung chung xo voi CHAT; lan bi tu choi khong doi phieu, khong EVT, khong log."""
+    bots, roles = make_game(srv, FIVE)
+    w, _, _, v1, v2 = five_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    b = bots[w]
+    b.send_raw(("WOLF_VOTE|%s\n" % v1 + "CHAT|x\n" * 40 + "WOLF_VOTE|%s\n" % v2).encode())
+    until_eq(b, "OK|WOLF_VOTE|" + v1)
+    until_pre(b, "ERR|WOLF_VOTE|RATE_LIMIT|")
+    for n, bot in bots.items():
+        until_eq(bot, "EVT|DEATH|%s|VILLAGER|NIGHT" % v1, 6.0)   # phieu van la v1
+    expect("OK|WOLF_VOTE|" + v2 not in b.hist, "phieu bi tu choi van OK")
+    expect("EVT|WOLF_VOTE|%s|%s" % (w, v2) not in b.hist, "phieu bi tu choi van co EVT")
+    with open(os.path.join(srv.cwd, "logs", "games", "game_1.log"), encoding="ascii") as f:
+        expect("chon can " + v2 not in f.read(), "phieu bi tu choi vao log van")
+    n = count_log(srv, r"\[%s\] RATE_LIMIT" % w)
+    expect(1 <= n <= 3, "so dong RATE_LIMIT = %d" % n)
+    eq(count_log(srv, "ACCESS_DENIED"), 0)
+    close_all(bots)
+
+
 TESTS = [t_start_errors, t_start_events, t_start_cancels_invite, t_phases_on_timer,
          t_quit_wolf, t_quit_room_leave, t_quit_owner_logout, t_quit_disconnect,
          t_takeover_in_game, t_quit_not_in_game, t_full_game_village, t_full_game_wolves,
          t_early_end_no_skip, t_access_denied, t_chat_channels, t_witch_hunter_7,
-         t_two_games, t_quit_after_end]
+         t_two_games, t_quit_after_end, t_chat_flood, t_vote_rate_limit]
 
 
 def run_suite(title, tests):
