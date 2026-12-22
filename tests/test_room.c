@@ -300,6 +300,7 @@ static void test_accept_full_keeps_request(void)
     CHECK(room_join_accept("Ann", "Y") == RM_OK);   /* 12 */
     CHECK(room_join_accept("Ann", "Z") == RM_FULL);
     CHECK(room_of("Z") == 0);
+    CHECK(room_join_accept("Ann", "Z") == RM_FULL);  /* yeu cau van con */
     room_set_state(1, ROOM_PLAYING);
     CHECK(room_join_accept("Ann", "Z") == RM_PLAYING);
     CHECK(room_join_cancel("Z") == RM_NO_REQUEST);  /* START da huy yeu cau */
