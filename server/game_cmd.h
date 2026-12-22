@@ -5,5 +5,17 @@
 
 void cmd_start(int cid, char **f, int nf);
 void cmd_quit_game(int cid, char **f, int nf);
+void cmd_chat(int cid, char **f, int nf);
+void cmd_wolf_vote(int cid, char **f, int nf);
+void cmd_wolfseer(int cid, char **f, int nf);
+void cmd_see(int cid, char **f, int nf);
+void cmd_guard(int cid, char **f, int nf);
+void cmd_witch_save(int cid, char **f, int nf);
+void cmd_witch_poison(int cid, char **f, int nf);
+void cmd_witch_skip(int cid, char **f, int nf);
+void cmd_nominate(int cid, char **f, int nf);
+void cmd_nominate_skip(int cid, char **f, int nf);
+void cmd_final(int cid, char **f, int nf);
+void cmd_shoot(int cid, char **f, int nf);
 
 #endif

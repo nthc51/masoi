@@ -286,10 +286,13 @@ static void finish_game(Flow *f)
     room_set_state(rid, ROOM_WAITING);
     r = room_get(rid);
     if (r == NULL || room_info_line(rid, "EVT", line, sizeof line) < 0) return;
+    /* chep cid truoc: 1 lan gui co the dong client va xoa thanh vien khoi phong */
+    int cids[MAX_PLAYERS], k = 0;
     for (int i = 0; i < r->n; i++) {
         int cid = session_find(r->members[i]);
-        if (cid >= 0) net_send_line(cid, line);
+        if (cid >= 0) cids[k++] = cid;
     }
+    for (int i = 0; i < k; i++) net_send_line(cids[i], line);
 }
 
 static void on_end_timer(void *arg, long long now)
@@ -404,7 +407,8 @@ static Flow *find_user_flow(const char *user, int *idx)
     if (user == NULL) return NULL;
     int rid = room_of(user);
     Flow *f = rid > 0 ? find_room_flow(rid) : NULL;
-    if (f == NULL) return NULL;
+    /* R7: van da ENDED (dang cho ket thuc hoan lai) -> khong con "trong van" */
+    if (f == NULL || f->g.phase == PHASE_ENDED) return NULL;
     int i = game_find(&f->g, user);
     if (i < 0 || f->left[i]) return NULL;
     *idx = i;
@@ -436,6 +440,7 @@ void flow_quit(const char *user)
     if (f == NULL) return;
     GameReport rep;
     int rid = f->room_id;
+    int was = g_quitting;          /* flow_quit long nhau (send -> net_close -> on_end) */
     f->left[idx] = 1;              /* tu day khong nhan tin cua van */
     g_quitting = 1;
     game_quit(&f->g, idx, &rep);
@@ -447,7 +452,7 @@ void flow_quit(const char *user)
         enter_phase(f);
     }
     flow_after_action(rid);
-    g_quitting = 0;
+    g_quitting = was;
 }
 
 void flow_init(void)

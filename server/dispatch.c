@@ -50,6 +50,18 @@ static const struct {
     [CMD_KICK]        = { CMD_KICK,        cmd_kick },
     [CMD_START]       = { CMD_START,       cmd_start },
     [CMD_QUIT_GAME]   = { CMD_QUIT_GAME,   cmd_quit_game },
+    [CMD_CHAT]        = { CMD_CHAT,        cmd_chat },
+    [CMD_WOLF_VOTE]   = { CMD_WOLF_VOTE,   cmd_wolf_vote },
+    [CMD_WOLFSEER]    = { CMD_WOLFSEER,    cmd_wolfseer },
+    [CMD_SEE]         = { CMD_SEE,         cmd_see },
+    [CMD_GUARD]       = { CMD_GUARD,       cmd_guard },
+    [CMD_WITCH_SAVE]  = { CMD_WITCH_SAVE,  cmd_witch_save },
+    [CMD_WITCH_POISON] = { CMD_WITCH_POISON, cmd_witch_poison },
+    [CMD_WITCH_SKIP]  = { CMD_WITCH_SKIP,  cmd_witch_skip },
+    [CMD_NOMINATE]    = { CMD_NOMINATE,    cmd_nominate },
+    [CMD_NOMINATE_SKIP] = { CMD_NOMINATE_SKIP, cmd_nominate_skip },
+    [CMD_FINAL]       = { CMD_FINAL,       cmd_final },
+    [CMD_SHOOT]       = { CMD_SHOOT,       cmd_shoot },
 };
 
 void dispatch_line(int cid, char *line)

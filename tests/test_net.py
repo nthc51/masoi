@@ -215,9 +215,9 @@ def test_client_smoke(srv):
     expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
     lines = out.splitlines()
     expect(any("OK|PING|PONG" in l for l in lines), "thieu PONG: %r" % out)
-    # "hello" la CHAT; chua dang nhap / chua co handler -> ERR
-    expect(any("ERR|" in l and ("CHAT" in l or "UNKNOWN_CMD" in l) for l in lines),
-           "thieu ERR cho CHAT: %r" % out)
+    # "hello" la CHAT; chua dang nhap -> ERR|CHAT|AUTH_REQUIRED (khong phai UNKNOWN_CMD)
+    expect(any("ERR|CHAT|AUTH_REQUIRED|" in l for l in lines),
+           "thieu ERR|CHAT|AUTH_REQUIRED: %r" % out)
 
 
 def client_cmd():
