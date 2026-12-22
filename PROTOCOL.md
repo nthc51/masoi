@@ -2,7 +2,7 @@
 
 > **Nguồn chuẩn là `common/protocol.h`.** Mọi tên lệnh, mã lỗi và chuỗi phản hồi được khai báo một lần ở đó; server và client cùng dùng file này. Tài liệu này mô tả đúng nội dung file đó. Khi thêm hoặc đổi lệnh, sửa `common/protocol.h` trước, rồi cập nhật tài liệu này.
 
-Trạng thái: **Bước 7** — chơi được trọn một ván, có log ván và gửi file log khi ván kết thúc (mục 4.6.8, 6), lịch sử ván `HISTORY` (mục 4.1), giới hạn tốc độ (mục 4.7), giữ chỗ khi mất kết nối giữa ván và khối `RESYNC` khi đăng nhập lại (mục 4.6.9).
+Trạng thái: **Bước 8** (hoàn thành) — chơi được trọn một ván, có log ván và gửi file log khi ván kết thúc (mục 4.6.8, 6), lịch sử ván `HISTORY` (mục 4.1), giới hạn tốc độ (mục 4.7), giữ chỗ khi mất kết nối giữa ván và khối `RESYNC` khi đăng nhập lại (mục 4.6.9).
 
 ## 1. Khung thông điệp
 
@@ -374,7 +374,7 @@ Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
 | Pha | Kết thúc sớm khi |
 |---|---|
 | `NIGHT` | mọi Sói còn sống chọn cùng một người, và Tiên tri, Sói tiên tri, Bảo vệ còn sống đã hành động |
-| `WITCH` | Phù thủy `WITCH_SKIP`, hoặc đã dùng bình và không còn việc gì làm được |
+| `WITCH` | Phù thủy `WITCH_SKIP`, đã dùng bình và không còn việc gì làm được, hoặc Phù thủy không còn sống (đã rời ván) |
 | `HUNTER` | Thợ săn đã bắn, không còn Thợ săn chờ bắn (đã rời ván), hoặc không còn ai để bắn |
 | `NOMINATE` | mọi người còn sống đã `NOMINATE` hoặc `NOMINATE_SKIP` |
 | `DEFENSE` | người trên giàn không còn sống (đã rời ván) |
@@ -528,7 +528,7 @@ EVT|PHASE|NIGHT|2|3
 
 - **Hàng đợi ra:** mỗi kết nối có hàng đợi gửi riêng, và server chỉ `send()` khi socket báo `POLLOUT`. Nếu hàng đợi vượt `OUTQ_LIMIT` = **256 KB** (client không đọc dữ liệu), server **ngắt kết nối đó**. Các client khác không bị chậm.
 - **Đọc công bằng:** mỗi vòng `poll`, server đọc tối đa `READ_BUDGET` = 64 KB từ một kết nối.
-- **Đóng kết nối:** khi server chủ động đóng, nó cố gửi hết hàng đợi ra trước khi đóng. Client nên in cả dòng cuối nếu dòng đó không có `\n`.
+- **Đóng kết nối:** khi server chủ động đóng, nó gửi nốt hàng đợi ra một lần, không chờ, rồi đóng (phần socket chưa nhận kịp thì mất). Kết nối bị ngắt vì hàng đợi vượt giới hạn thì không gửi nốt. Client nên in cả dòng cuối nếu dòng đó không có `\n`.
 - Client rớt đột ngột (RST) không làm server dừng: server bỏ qua `SIGPIPE`.
 - **Rớt mạng không có FIN** (rút dây, mất wifi): server bật TCP keepalive trên mỗi kết nối (`KEEPALIVE_IDLE` = 15 s, `KEEPALIVE_INTVL` = 5 s, `KEEPALIVE_CNT` = 3) và `TCP_USER_TIMEOUT` = 30 s cho dữ liệu chưa được xác nhận, nên phát hiện trong khoảng 30 giây (giây thật, không nhân `WW_TIME_SCALE`). Một client còn sống nhưng dừng đọc quá lâu (ví dụ Ctrl+Z) khi cửa sổ TCP đã đầy cũng có thể bị ngắt theo cách này.
 
@@ -659,7 +659,7 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/profile [u]` | `PROFILE[\|u]` |
 | `/top` | `LEADERBOARD` |
 | `/online` | `ONLINE`; client gom các dòng và in `Online (k): ...` |
-| `/history` | `HISTORY` |
+| `/history` | `HISTORY`; client đổi kết quả thành mỗi ván một dòng (`#<id>`, giờ kết thúc theo múi giờ của máy chạy client, bên thắng, vai, kết quả, điểm), hoặc in `Chua co van nao`. Dòng sai định dạng thì in nguyên văn |
 | `/rooms` | `ROOM_LIST` |
 | `/create <tên phòng>` | `ROOM_CREATE\|<tên>`; **lấy hết phần còn lại của dòng** (có dấu cách) |
 | `/info`, `/roles` | `ROOM_INFO` (cả hai cùng lệnh) |
@@ -690,7 +690,7 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/quit` | `QUIT_GAME` (rời ván; **không** thoát client) |
 | `/vote <u>` | `WOLF_VOTE\|u` khi pha là `NIGHT`, ngược lại `NOMINATE\|u` |
 | `/skip` | `WITCH_SKIP` khi pha là `WITCH`, ngược lại `NOMINATE_SKIP` |
-| `/status` | không gửi; client in pha, ngày, số giây còn lại, vai của mình (kèm đồng đội nếu là Sói), danh sách sống/chết (người sống đang mất kết nối có ghi chú `(mat ket noi)`) |
+| `/status` | không gửi; client in pha, ngày, số giây còn lại, vai của mình (kèm đồng đội nếu là Sói), người trên giàn (chỉ trong `DEFENSE` và `FINAL_VOTE`), danh sách sống/chết (người sống đang mất kết nối có ghi chú `(mat ket noi)`) |
 | `/exit` | không gửi; client chờ thêm tối đa 500 ms để nhận nốt phản hồi rồi thoát với mã 0 |
 | dòng không bắt đầu bằng `/` | `CHAT\|<dòng>` |
 | `/<lệnh lạ>` | không gửi; client báo lỗi |
@@ -698,5 +698,5 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 - Dòng kết quả dài hơn `MAX_LINE` không được gửi (không cắt cụt); client báo lỗi.
 - File log ván nhận được lưu vào `downloads/game_<id>.log` (mục 4.6.8); client in `Da luu log van vao downloads/game_<id>.log (<n> byte)` thay cho hai dòng `FILE_BEGIN`/`FILE_END`.
 - Màu hiển thị: `OK` xanh lá, `ERR` đỏ, `EVT` vàng, thông báo của client xanh lơ. Riêng `EVT|CHAT`: `PUBLIC` màu mặc định, `WOLF` đỏ, `DEAD` xám, `ROOM` xanh lơ. Ký tự điều khiển trong dòng nhận được bị thay bằng `?`.
-- **Theo dõi ván:** client nhớ pha, vai, sống/chết từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`/`PLAYER_DC`/`PLAYER_BACK` (hoặc nạp lại từ khối `RESYNC`), tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Sau `RESYNC`, `/status` không cho biết ai đang trên giàn (xem dòng `EVT|RESYNC` in ra). Client **không tự kết nối lại**: mở lại client rồi `/login`.
+- **Theo dõi ván:** client nhớ pha, vai, sống/chết, người trên giàn từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`/`NOMINATE_RESULT`/`PLAYER_DC`/`PLAYER_BACK` (hoặc nạp lại từ khối `RESYNC`), tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Sau `RESYNC`, `/status` vẫn cho biết ai đang trên giàn (lấy từ `<tâm điểm>`). Client **không tự kết nối lại**: mở lại client rồi `/login`.
 - EOF trên stdin (Ctrl-D) cũng được xử lý như `/exit`. Server đóng kết nối khi client chưa thoát → client in `Mat ket noi toi server` và thoát với mã 1.

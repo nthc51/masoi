@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test tich hop buoc 8: hanh trinh tron ven bang client that, nhieu van ngau nhien
-dong nguoi, nguoi khong doc giua van, khoi dong lai server, PROTOCOL.md khop code.
+dong nguoi, nguoi khong doc giua van, khoi dong lai server, PROTOCOL.md va README.md
+khop code.
 
 Cach chay: python3 tests/test_e2e.py bin/server
 Van ngau nhien in seed ra dau; chay lai dung seed do: WW_E2E_SEED=<seed>.
@@ -963,8 +964,42 @@ def t_docs_in_sync(_srv):
     eq(missing, [])
 
 
+def code_lines(doc):
+    """Cac dong trong khoi ``` va cac doan `...` cua mot file markdown."""
+    parts = doc.split("```")
+    return "\n".join(parts[1::2]).split("\n") + re.findall(r"`([^`\n]+)`", "\n".join(parts[::2]))
+
+
+def phony_targets():
+    """Moi target make that su co, ke ca run-<bo test>, vg-<bo test>."""
+    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    out = subprocess.run(["make", "-npq", "-C", ROOT], env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, check=False).stdout.decode()
+    return set(" ".join(re.findall(r"^\.PHONY: (.*)$", out, re.M)).split())
+
+
+def t_readme_in_sync(_srv):
+    """Moi lenh gach cheo cua client nam trong 1 dong bang cua README.md; moi target make
+    README nhac toi deu co that."""
+    src = read_repo("client", "commands.c")
+    cmds = re.findall(r'^    \{ "(\w+)",\s*"[A-Z]', src, re.M)
+    cmds += re.findall(r'is_cmd\(word, wlen, "(\w+)"\)', src)
+    expect(len(cmds) > 40 and len(set(cmds)) == len(cmds), "khong doc duoc commands.c: %r" % cmds)
+    path = os.path.join(ROOT, "README.md")
+    expect(os.path.exists(path), "chua co README.md")
+    doc = read_repo("README.md")
+    rows = "\n".join(l for l in doc.split("\n") if l.startswith("|"))
+    eq(["/" + c for c in cmds if not re.search(r"`/%s[ `]" % c, rows)], [])
+    used = set()
+    for l in code_lines(doc):
+        for args in re.findall(r"(?:^|[;&]\s*|\s)make((?:\s+[\w.=-]+)*)", l):
+            used |= {a for a in args.split() if not a.startswith("-") and "=" not in a}
+    expect({"test", "valgrind"} <= used, "README khong nhac make test / valgrind: %r" % used)
+    eq(sorted(used - phony_targets()), [])
+
+
 TESTS = [t_five_real_clients, t_random_games, t_slow_reader_in_game, t_restart_after_game,
-         t_docs_in_sync]
+         t_docs_in_sync, t_readme_in_sync]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_e2e", TESTS))
