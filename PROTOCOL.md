@@ -2,7 +2,7 @@
 
 > **Nguồn chuẩn là `common/protocol.h`.** Mọi tên lệnh, mã lỗi và chuỗi phản hồi được khai báo một lần ở đó; server và client cùng dùng file này. Tài liệu này mô tả đúng nội dung file đó. Khi thêm hoặc đổi lệnh, sửa `common/protocol.h` trước, rồi cập nhật tài liệu này.
 
-Trạng thái: **Bước 5** — chơi được trọn một ván. Có `PING`, các lệnh tài khoản/phiên (mục 4.1, 4.2), các lệnh phòng (mục 4.4) và các lệnh trong ván: `START`, `CHAT`, hành động đêm/ngày, `QUIT_GAME` (mục 4.6). Chưa có: log ván + gửi file (Bước 6), giữ chỗ khi mất kết nối + `RESYNC` (Bước 7).
+Trạng thái: **Bước 6** — chơi được trọn một ván, có log ván và gửi file log khi ván kết thúc (mục 4.6.8, 6), lịch sử ván `HISTORY` (mục 4.1), giới hạn tốc độ (mục 4.7). Chưa có: giữ chỗ khi mất kết nối + `RESYNC` (Bước 7).
 
 ## 1. Khung thông điệp
 
@@ -14,6 +14,7 @@ Trạng thái: **Bước 5** — chơi được trọn một ván. Có `PING`, c
 - Độ dài tối đa của một dòng là `MAX_LINE` = **2048 byte**, không tính `\n` nhưng có tính `\r`.
   - Dòng dài hơn → server trả **đúng một** `ERR|-|LINE_TOO_LONG|...` rồi bỏ cả dòng đó, kể cả khi dòng đến trong nhiều gói TCP. **Server không ngắt kết nối.**
 - Server gom byte vào bộ đệm riêng của từng kết nối rồi tách theo `\n`. Vì vậy một lệnh có thể chia ra nhiều gói, và nhiều lệnh có thể nằm chung một gói.
+- Ngoại lệ duy nhất với khung dòng: sau dòng `EVT|FILE_BEGIN` server gửi **byte thô** của file (mục 4.6.8). Chỉ chiều server → client có byte thô.
 - Server trả lời các lệnh của một kết nối theo đúng thứ tự nhận.
 
 ## 2. Ba loại thông điệp server gửi
@@ -44,6 +45,7 @@ Khi server không xác định được lệnh (tên lệnh lạ, dòng quá dà
 | `WRONG_PASSWORD` (`E_WRONG_PASSWORD`) | Mật khẩu cũ không đúng | `CHPASS` |
 | `NO_SUCH_USER` (`E_NO_SUCH_USER`) | Không có tài khoản được hỏi | `PROFILE` |
 | `INTERNAL` (`E_INTERNAL`) | Lỗi nội bộ, ví dụ không ghi được `data/accounts.txt`, hết chỗ cấp phòng/yêu cầu, hoặc không khởi tạo được ván | `REGISTER`, `CHPASS`, lệnh phòng, `START` |
+| `RATE_LIMIT` (`E_RATE_LIMIT`) | Gửi quá nhanh (mục 4.7); lệnh không có tác dụng | `CHAT`, `WOLF_VOTE`, `HISTORY` |
 
 Mã lỗi của phòng nằm ở mục 4.4, mã lỗi trong ván ở mục 4.6.
 
@@ -74,6 +76,7 @@ Bảng lệnh là X-macro `PROTO_COMMANDS` trong `common/protocol.h`, dạng `X(
 | `PROFILE` | 0..1 (`[u]`) | có |
 | `LEADERBOARD` | 0 | có |
 | `ONLINE` | 0 | có |
+| `HISTORY` | 0 | có |
 | `ROOM_CREATE` | 1 (`name`, **tail**) | có |
 | `ROOM_LIST` | 0 | có |
 | `ROOM_INFO` | 0 | có |
@@ -170,6 +173,22 @@ OK|ONLINE|<i>/<n>|<tên1>,<tên2>,...
 ```
 
 `i` là số thứ tự dòng (từ 1), `n` là tổng số dòng. Client gom đủ `n` dòng rồi mới hiện.
+
+**`HISTORY`** — tối đa `HISTORY_SIZE` = 10 ván gần nhất **của chính người gửi** (tên lấy từ phiên, không phân biệt hoa thường), mới nhất trước.
+
+| | |
+|---|---|
+| Thành công | `OK\|HISTORY\|<n>\|<id>:<end_unix>:<VILLAGE/WOLVES/IDIOT>:<vai>:<WIN/LOSE>:<thay đổi điểm>,...` (`n` mục; `n` = 0 thì trường cuối rỗng) |
+| Lỗi | `RATE_LIMIT` (mục 4.7) |
+
+`<id>` là mã ván, `<end_unix>` là giờ kết thúc (giây Unix), ba trường sau là bên thắng, vai và kết quả của người gửi. `<thay đổi điểm>` viết như trong `GAME_RESULT`: `+3`, `-1`, `0`.
+
+```
+> HISTORY
+< OK|HISTORY|2|2:1797925502:VILLAGE:SEER:WIN:+3,1:1797925439:WOLVES:VILLAGER:LOSE:0
+```
+
+Ván đã rời giữa chừng vẫn có trong lịch sử (tính `LOSE`). Ván bị hủy do tắt server không có. Dữ liệu lấy từ `logs/games/index.txt` (mục 6) nên còn qua các lần khởi động lại; server chỉ đọc `HISTORY_TAIL` = 256 KB cuối file, ván cũ hơn phần đó không hiện.
 
 ### 4.2 Phiên
 
@@ -280,7 +299,7 @@ Chỉ chủ phòng. Thứ tự kiểm tra:
 
 Khi bắt đầu được: mọi yêu cầu xin vào và lời mời của phòng bị huỷ (`JOIN_RESULT|<id>|CANCELLED` cho người xin, `INVITE_END|<id>|CANCELLED` cho người được mời; chủ phòng không nhận gì), rồi mỗi người chơi nhận `EVT|GAME_START`, `EVT|ROLE` (riêng), `EVT|PHASE|ROLE_REVEAL`. Chủ phòng nhận `OK|START` **sau** ba dòng này, nên client không được giả định `OK` đến trước sự kiện.
 
-`game_id` là số tăng dần từ 1, chỉ nằm trong bộ nhớ (bắt đầu lại khi server khởi động lại). Thứ tự tên trong `GAME_START` là thứ tự chỗ ngồi (thứ tự vào phòng).
+`game_id` là mã ván, tăng dần từ 1 và **không trùng qua các lần khởi động**: lúc khởi động server quét `logs/games/`, mã đầu = mã lớn nhất trong các tên `game_<id>.log` cộng 1 (không có file nào thì 1). Log ván mở ở chế độ tạo mới, file đã tồn tại thì tăng mã, không bao giờ ghi đè. Thứ tự tên trong `GAME_START` là thứ tự chỗ ngồi (thứ tự vào phòng).
 
 #### 4.6.2 Lệnh
 
@@ -288,7 +307,7 @@ Mọi lệnh trong bảng đều có thể bị từ chối trước đó ở t�
 
 | Lệnh | Ai, khi nào | Thành công | Lỗi (theo thứ tự) |
 |---|---|---|---|
-| `WOLF_VOTE\|u` | Sói còn sống (cả Sói tiên tri), `NIGHT`; đổi phiếu được tới hết pha | `OK\|WOLF_VOTE\|<u>`, rồi `EVT\|WOLF_VOTE` cho mọi Sói còn sống | `NOT_IN_GAME`, `BAD_TARGET` (tên không có trong ván), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `BAD_TARGET` (mục tiêu đã chết hoặc là Sói) |
+| `WOLF_VOTE\|u` | Sói còn sống (cả Sói tiên tri), `NIGHT`; đổi phiếu được tới hết pha | `OK\|WOLF_VOTE\|<u>`, rồi `EVT\|WOLF_VOTE` cho mọi Sói còn sống | `NOT_IN_GAME`, `RATE_LIMIT`, `BAD_TARGET` (tên không có trong ván), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `BAD_TARGET` (mục tiêu đã chết hoặc là Sói) |
 | `WOLFSEER\|u` | Sói tiên tri, `NIGHT`, 1 lần/đêm | `OK\|WOLFSEER\|<u>\|SEER` hoặc `NOT_SEER` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết hoặc chính mình) |
 | `SEE\|u` | Tiên tri, `NIGHT`, 1 lần/đêm | `OK\|SEE\|<u>\|WOLF` hoặc `NOT_WOLF` | như `WOLFSEER` |
 | `GUARD\|u` | Bảo vệ, `NIGHT`, 1 lần/đêm | `OK\|GUARD\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết, chính mình, hoặc người đã bảo vệ đêm trước) |
@@ -299,11 +318,11 @@ Mọi lệnh trong bảng đều có thể bị từ chối trước đó ở t�
 | `NOMINATE_SKIP` | như `NOMINATE` | `OK\|NOMINATE_SKIP` | `NOT_IN_GAME`, `DEAD`, `WRONG_PHASE`, `ALREADY_ACTED` |
 | `FINAL\|HANG/SPARE` | người còn sống trừ người trên giàn, `FINAL_VOTE`, 1 lần; giá trị không phân biệt hoa thường | `OK\|FINAL\|HANG` hoặc `OK\|FINAL\|SPARE` | `NOT_IN_GAME`, `BAD_VALUE`, `DEAD`, `WRONG_PHASE`, `WRONG_ROLE` (là người trên giàn), `ALREADY_ACTED`, `BAD_TARGET` (người trên giàn không còn sống) |
 | `SHOOT\|u` | Thợ săn vừa chết, `HUNTER`, 1 lần | `OK\|SHOOT\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết hoặc chính mình) |
-| `CHAT\|text` | xem 4.6.7 | `EVT\|CHAT\|...` rồi `OK\|CHAT` | `NOT_IN_ROOM`, `BAD_VALUE` (rỗng hoặc toàn dấu cách/tab), `WRONG_CHANNEL` |
+| `CHAT\|text` | xem 4.6.7 | `EVT\|CHAT\|...` rồi `OK\|CHAT` | `RATE_LIMIT`, `NOT_IN_ROOM`, `BAD_VALUE` (rỗng hoặc toàn dấu cách/tab), `WRONG_CHANNEL` |
 | `QUIT_GAME` | người đang trong ván, kể cả đã chết | `OK\|QUIT_GAME` | `NOT_IN_GAME` |
 
 - `NOT_IN_GAME`: người gửi không ở phòng đang chơi, hoặc ván đã sang `ENDED`.
-- **Mọi** lần từ chối lệnh trong ván (mọi lệnh trên, và `CHAT` sai kênh) đều ghi `ACCESS_DENIED <CMD> <mã>`. Riêng `CHAT` bị `NOT_IN_ROOM` hoặc `BAD_VALUE` thì không ghi.
+- **Mọi** lần từ chối lệnh trong ván (mọi lệnh trên, và `CHAT` sai kênh) đều ghi `ACCESS_DENIED <CMD> <mã>`. Riêng `CHAT` bị `NOT_IN_ROOM` hoặc `BAD_VALUE` thì không ghi. `RATE_LIMIT` không phải `ACCESS_DENIED` (mục 4.7).
 
 Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHASE` (`E_WRONG_PHASE`), `WRONG_ROLE` (`E_WRONG_ROLE`), `ALREADY_ACTED` (`E_ALREADY_ACTED`), `NO_POTION` (`E_NO_POTION`), `NO_BITE` (`E_NO_BITE`), `WRONG_CHANNEL` (`E_WRONG_CHANNEL`). Dùng lại `BAD_TARGET`, `BAD_VALUE`, `NOT_IN_ROOM`, `INTERNAL`.
 
@@ -325,6 +344,8 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 | `EVT\|CHAT\|<kênh>\|<người gửi>\|<nội dung>` (`EV_CHAT`) | xem 4.6.7 | mỗi `CHAT` hợp lệ |
 | `EVT\|GAME_END\|<VILLAGE/WOLVES/IDIOT>` (`EV_GAME_END`) | người chơi còn trong phòng | ván kết thúc |
 | `EVT\|GAME_RESULT\|<u>\|<vai>\|<WIN/LOSE>\|<thay đổi>\|<điểm mới>` (`EV_GAME_RESULT`) | người chơi còn trong phòng | ngay sau `GAME_END`, mỗi người trong ván một dòng (kể cả người đã rời) |
+| `EVT\|FILE_BEGIN\|<tên>\|<số byte>` (`EV_FILE_BEGIN`) | người chơi còn trong phòng | sau các `GAME_RESULT`; theo sau là byte thô của file log (mục 4.6.8) |
+| `EVT\|FILE_END\|<tên>` (`EV_FILE_END`) | người chơi còn trong phòng | ngay sau byte cuối của file |
 
 **Giá trị**
 
@@ -339,7 +360,7 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 
 `<thay đổi>` là điểm mới − điểm cũ: `+3`, `-1`, hoặc `0` (đang 0 điểm mà thua). Điểm được ghi vào `data/accounts.txt` ngay khi ván kết thúc; người rời ván luôn là `LOSE`.
 
-**Bí mật vai.** Vai của người khác chỉ xuất hiện trong `EVT|DEATH`, `EVT|GAME_RESULT`, danh sách đồng đội trong `EVT|ROLE` của Sói, và kết quả soi gửi riêng cho người soi. `EVT|WITCH_INFO` và `EVT|WOLF_VOTE` chỉ gửi đúng người.
+**Bí mật vai.** Vai của người khác chỉ xuất hiện trong `EVT|DEATH`, `EVT|GAME_RESULT`, danh sách đồng đội trong `EVT|ROLE` của Sói, và kết quả soi gửi riêng cho người soi, và nội dung file log ván (chỉ gửi **sau** `GAME_END`). `EVT|WITCH_INFO` và `EVT|WOLF_VOTE` chỉ gửi đúng người.
 
 #### 4.6.4 Pha, hẹn giờ và thứ tự dòng
 
@@ -370,9 +391,9 @@ Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
 3. `HUNTER_TURN` (nếu vào `HUNTER`)
 4. `WITCH_INFO` (riêng, nếu vào `WITCH`)
 5. `PHASE` của pha mới
-6. nếu pha mới là `ENDED`: `GAME_END`, các `GAME_RESULT`, rồi `ROOM_INFO` (phòng đã về `WAITING`)
+6. nếu pha mới là `ENDED`: `GAME_END`, các `GAME_RESULT`, file log (`FILE_BEGIN`, byte thô, `FILE_END`), rồi `ROOM_INFO` (phòng đã về `WAITING`) — **trừ khi có người rời làm ván kết thúc**, khi đó theo thứ tự dưới đây
 
-**Thứ tự khi việc rời ván làm ván kết thúc:** `DEATH` (`QUIT`; không có nếu người rời đã chết) → `ROOM_LEAVE` (và `ROOM_OWNER` nếu chủ rời) → `PHASE|ENDED` → `GAME_END` → `GAME_RESULT`… → `ROOM_INFO`. Phần từ `PHASE|ENDED` chạy ở vòng server kế tiếp, sau khi người rời đã ra khỏi phòng. Nếu việc rời ván làm xong sớm một pha, các dòng của lần đổi pha đó (ví dụ `NOMINATE_RESULT`) đến trước `ROOM_LEAVE`.
+**Thứ tự khi việc rời ván làm ván kết thúc:** `DEATH` (`QUIT`; không có nếu người rời đã chết) → `ROOM_LEAVE` (và `ROOM_OWNER` nếu chủ rời) → `PHASE|ENDED` → `GAME_END` → `GAME_RESULT`… → file log → `ROOM_INFO`. Phần từ `PHASE|ENDED` chạy ở vòng server kế tiếp, sau khi người rời đã ra khỏi phòng. Nếu việc rời ván làm xong sớm một pha, các dòng của lần đổi pha đó (ví dụ `NOMINATE_RESULT`) đến trước `ROOM_LEAVE`.
 
 #### 4.6.5 Rời ván
 
@@ -402,6 +423,42 @@ Phiên mới **tiếp quản chỗ**: không có `DEATH`, phiên cũ nhận `KIC
 
 Người chết vẫn đọc kênh công khai nhưng không đọc kênh Sói; người sống không bao giờ nhận kênh người chết. Trong khoảng rất ngắn ván đã `ENDED` mà phòng chưa về `WAITING`, `CHAT` nhận `WRONG_CHANNEL`.
 
+#### 4.6.8 Gửi file log ván
+
+Khi ván kết thúc, sau các `GAME_RESULT` và trước `ROOM_INFO`, server gửi file log của ván (mục 6):
+
+```
+EVT|FILE_BEGIN|game_7.log|<số byte>\n
+<đúng <số byte> byte thô>EVT|FILE_END|game_7.log\n
+```
+
+- Sau `\n` của `FILE_BEGIN` là **đúng** `<số byte>` byte nội dung file. Server không chèn gì: `FILE_END` bắt đầu ngay sau byte cuối. Nội dung có nhiều `\n` và có thể chứa dòng trông như thông điệp giao thức, nên **client phải đọc theo số byte**, không tách dòng.
+- Ba phần được xếp vào hàng đợi ra liền nhau, không dòng nào chen giữa. Một lần `recv` có thể chứa cả dòng trước, byte file và dòng sau, hoặc chỉ một mẩu của chúng.
+- **Ai nhận:** người chơi còn trong phòng lúc ván kết thúc, kể cả người đã chết. Người đã rời ván không nhận.
+- **Không gửi file** khi không mở, ghi hoặc đọc lại được log (`server.log` có dòng `ERROR`); `GAME_END`, `GAME_RESULT`, `ROOM_INFO` vẫn gửi như thường. Ván bị hủy do tắt server cũng không gửi.
+- **Tên hợp lệ:** `[A-Za-z0-9_.-]{1,64}`, không bắt đầu bằng `.`; server luôn đặt `game_<id>.log`.
+- File nằm trong hàng đợi ra nên chịu giới hạn `OUTQ_LIMIT` = 256 KB (mục 5): file vượt giới hạn thì người nhận bị ngắt. Phiếu cắn đã được chặn ở 64 KB (mục 6) nên chỉ ván dài bất thường mới tới mức đó.
+
+**Client đi kèm** (`client/filerecv.c`) ghi vào `downloads/<tên>.part.<pid>` (tính từ thư mục đang chạy client), thấy `FILE_END` đúng tên mới đổi thành `downloads/<tên>` (ghi đè file cùng tên):
+
+| Tình huống | Client làm gì |
+|---|---|
+| tên không hợp lệ, hoặc không mở/ghi được file | vẫn đọc bỏ đúng `<số byte>` byte, báo lỗi ở `FILE_END`, chạy tiếp |
+| `FILE_BEGIN` sai định dạng, `<số byte>` không phải số hoặc lớn hơn 16 MiB | không biết ranh giới → ngắt kết nối, thoát mã 1 |
+| dòng ngay sau byte thô không phải `FILE_END` | luồng đã lệch → xóa file tạm, ngắt kết nối, thoát mã 1 |
+| `FILE_END` khác tên | xóa file tạm, báo lỗi, chạy tiếp |
+| mất kết nối hoặc `/exit` khi đang nhận | xóa file tạm |
+
+Client bị dừng bằng Ctrl+C giữa lúc nhận có thể để lại file `.part.<pid>`.
+
+### 4.7 Giới hạn tốc độ
+
+`CHAT`, `WOLF_VOTE` và `HISTORY` dùng **chung một xô token** cho mỗi kết nối: chứa tối đa `RATE_BURST` = 10, hồi `RATE_PER_SEC` = 5 token mỗi giây **thật** (không nhân `WW_TIME_SCALE`). Mỗi lệnh qua được bước này tốn 1 token, kể cả khi sau đó bị từ chối vì lý do khác. Hết token → `ERR|<CMD>|RATE_LIMIT|...`, lệnh không có tác dụng, kết nối không bị ngắt.
+
+- Đăng nhập nơi khác (tiếp quản) thì phiên mới **nhận lại xô của phiên cũ**, không được đầy lại.
+- Vị trí trong thứ tự kiểm tra (sau `BAD_FIELDS`, `AUTH_REQUIRED`): `CHAT` và `HISTORY` kiểm tra hạn mức trước mọi kiểm tra riêng; `WOLF_VOTE` kiểm tra sau `NOT_IN_GAME` (người không ở trong ván không tốn token) và trước `BAD_TARGET`.
+- `server.log` chỉ ghi `RATE_LIMIT <CMD>` ở lần từ chối đầu của mỗi đợt (đợt mới bắt đầu sau khi lại có lệnh được nhận).
+
 ## 5. Hành vi kết nối
 
 - **Hàng đợi ra:** mỗi kết nối có hàng đợi gửi riêng, và server chỉ `send()` khi socket báo `POLLOUT`. Nếu hàng đợi vượt `OUTQ_LIMIT` = **256 KB** (client không đọc dữ liệu), server **ngắt kết nối đó**. Các client khác không bị chậm.
@@ -412,6 +469,82 @@ Người chết vẫn đọc kênh công khai nhưng không đọc kênh Sói; n
 ## 6. Lưu trữ và log server
 
 **`data/accounts.txt`** — mỗi dòng `username:crypt_hash:score:wins:losses:games:created_unix`. Ghi ra `accounts.txt.tmp` rồi `rename()`; file có quyền `0600`. Nếu file tồn tại nhưng không đọc được thì server **từ chối khởi động**. Dòng hỏng bị bỏ qua và được đếm (`bad=` trong log `ACCOUNTS_LOADED`).
+
+**`logs/games/game_<id>.log`** — log của một ván, ghi ngay khi sự kiện xảy ra và `fflush` từng dòng (server chết giữa ván vẫn còn phần đã ghi). Ví dụ một ván 5 người (lấy từ server thật; `ann`, `bob`, ... là tên tài khoản):
+
+```
+=== VAN 1 | phong 1 | bat dau 2026-12-22 14:43:51 ===
+BO VAI: WOLFSEER=ON SEER=ON GUARD=ON WITCH=ON HUNTER=ON ELDER=ON IDIOT=ON
+NGUOI CHOI (5):
+  ann 127.0.0.1:49414 VILLAGER
+  bob 127.0.0.1:49418 GUARD
+  cid 127.0.0.1:49424 WOLF
+  dan 127.0.0.1:49438 VILLAGER
+  eve 127.0.0.1:49452 SEER
+[14:43:51] --- DEM 1: NIGHT ---
+[14:43:51] cid (WOLF) chon can dan
+[14:43:51] cid (WOLF) chon can ann
+[14:43:51] bob (GUARD) bao ve ann
+[14:43:51] eve (SEER) soi cid: WOLF
+[14:43:51] KET QUA CAN: ann
+[14:43:51] ann song (duoc bao ve hoac duoc cuu)
+[14:43:51] --- NGAY 1: DAY_ANNOUNCE ---
+[14:43:51] --- NGAY 1: DISCUSS ---
+[14:43:57] --- NGAY 1: NOMINATE ---
+[14:43:57] ann de cu cid
+[14:43:57] bob de cu cid
+[14:43:57] cid de cu ann
+[14:43:57] dan bo phieu trang
+[14:43:57] eve de cu cid
+[14:43:57] KET QUA DE CU: cid | ann:cid,bob:cid,cid:ann,dan:-,eve:cid
+[14:43:57] --- NGAY 1: DEFENSE ---
+[14:43:59] --- NGAY 1: FINAL_VOTE ---
+[14:43:59] ann bo phieu HANG
+[14:43:59] bob bo phieu HANG
+[14:43:59] dan bo phieu SPARE
+[14:43:59] eve bo phieu HANG
+[14:43:59] KET QUA TREO: cid | TREO 3 THA 1 | HANGED | ann:HANG,bob:HANG,dan:SPARE,eve:HANG
+[14:43:59] CHET: cid (WOLF) HANGED
+=== KET THUC 2026-12-22 14:43:59 | THANG: VILLAGE ===
+  ann VILLAGER WIN +3 -> 3
+  bob GUARD WIN +3 -> 3
+  cid WOLF LOSE 0 -> 0
+  dan VILLAGER WIN +3 -> 3
+  eve SEER WIN +3 -> 3
+```
+
+Các dòng khác, cũng lấy từ server thật (ván 7 người):
+
+```
+[14:44:00] dan (WOLFSEER) soi eve: SEER
+[14:44:00] --- DEM 1: WITCH ---
+[14:44:00] bob (WITCH) cuu ann
+[14:44:00] bob (WITCH) dau doc fay
+[14:44:00] CHET: fay (HUNTER) POISONED
+[14:44:01] --- THO SAN: fay ---
+[14:44:01] fay (HUNTER) ban cid
+[14:44:01] CHET: cid (WOLF) SHOT
+[14:44:01] ann roi van
+[14:44:01] CHET: ann (VILLAGER) QUIT
+```
+
+- Phần đầu và phần `KET THUC` không có giờ ở đầu dòng. Bộ vai theo thứ tự `ROLE_SPECIALS`; IP:port là của phiên lúc bắt đầu ván.
+- Nguyên nhân chết là nguyên nhân **thật**: `BITTEN`, `POISONED`, `HANGED`, `SHOT`, `QUIT` (khác `EVT|DEATH`).
+- Còn có: `<u> (WITCH) bo qua`, `KET QUA CAN: -` (hòa hoặc không ai bỏ phiếu), `Gia lang <u> mat 1 mang`, `KET QUA DE CU: - | ...` (không ai lên giàn).
+- Phiếu đề cử cho người đã chết/rời ván trước khi kiểm ghi `<người bầu>:<mục tiêu>(huy)`. Phiếu của người rời ván sau khi đã bầu không còn trong dòng kết quả (dòng hành động của họ vẫn còn).
+- Người trên giàn rời ván giữa `FINAL_VOTE`: dòng `KET QUA TREO` có thêm ` | da roi van` ở cuối.
+- Phiếu cắn lặp lại đúng mục tiêu cũ trong đêm không ghi. Khi log đã đạt `GAMELOG_VOTE_MAX` = 64 KB thì ghi một dòng `(log qua dai: luoc bo cac phieu can tiep theo)` và bỏ các phiếu cắn sau đó; mọi dòng khác vẫn ghi.
+- Ký tự điều khiển bị thay bằng `?`. Chat **không** ghi vào log ván.
+
+**`logs/games/index.txt`** — mỗi ván kết thúc thêm một dòng `id|end_unix|bên thắng|u:VAI:WIN/LOSE:thay đổi,...` (mọi người trong ván, kể cả người đã rời):
+
+```
+1|1797925439|VILLAGE|ann:VILLAGER:WIN:+3,bob:GUARD:WIN:+3,cid:WOLF:LOSE:0,dan:VILLAGER:WIN:+3,eve:SEER:WIN:+3
+```
+
+Dòng cuối bị cắt dở và dòng hỏng bị bỏ qua khi đọc; trước khi ghi thêm, server xuống dòng nếu dòng cuối dở.
+
+**Tắt server khi còn ván** (`SIGINT`/`SIGTERM`): ván đang chạy bị hủy — log ván thêm dòng `VAN BI HUY: server dung`, `server.log` ghi `GAME_ABORT`, **không** tính điểm, không vào `index.txt`, không gửi `DEATH`, `GAME_END` hay file, không tính ai rời ván. Ván đã `ENDED` đang chờ gửi phần kết thúc thì hoàn tất bình thường (có điểm).
 
 **`logs/server.log`** — mỗi dòng:
 
@@ -440,7 +573,9 @@ Người chết vẫn đọc kênh công khai nhưng không đọc kênh Sói; n
 | `GAME_START` | bắt đầu ván (`room= game= n= players=`; `user` là chủ phòng) |
 | `GAME_END` | ván kết thúc (`room= game= winner=`) |
 | `QUIT_GAME` | rời ván (`room=`; thêm `via=ROOM_LEAVE` hoặc `via=SESSION_END` khi không dùng lệnh `QUIT_GAME`) |
-| `ERROR` | lỗi trong ván: không ghi được điểm, không đặt được hẹn giờ |
+| `GAME_ABORT` | ván bị hủy do tắt server (`room= game=`) |
+| `RATE_LIMIT` | lần từ chối đầu của mỗi đợt gửi quá nhanh (chi tiết là tên lệnh, mục 4.7) |
+| `ERROR` | không ghi được điểm; không đặt được hẹn giờ; không tạo được thư mục `logs/games`; không mở, ghi hoặc đọc lại được log ván; không ghi được `index.txt` (lịch sử ván) |
 
 ## 7. Client terminal (`./bin/client [host] [port]`)
 
@@ -456,6 +591,7 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/profile [u]` | `PROFILE[\|u]` |
 | `/top` | `LEADERBOARD` |
 | `/online` | `ONLINE`; client gom các dòng và in `Online (k): ...` |
+| `/history` | `HISTORY` |
 | `/rooms` | `ROOM_LIST` |
 | `/create <tên phòng>` | `ROOM_CREATE\|<tên>`; **lấy hết phần còn lại của dòng** (có dấu cách) |
 | `/info`, `/roles` | `ROOM_INFO` (cả hai cùng lệnh) |
@@ -492,6 +628,7 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/<lệnh lạ>` | không gửi; client báo lỗi |
 
 - Dòng kết quả dài hơn `MAX_LINE` không được gửi (không cắt cụt); client báo lỗi.
+- File log ván nhận được lưu vào `downloads/game_<id>.log` (mục 4.6.8); client in `Da luu log van vao downloads/game_<id>.log (<n> byte)` thay cho hai dòng `FILE_BEGIN`/`FILE_END`.
 - Màu hiển thị: `OK` xanh lá, `ERR` đỏ, `EVT` vàng, thông báo của client xanh lơ. Riêng `EVT|CHAT`: `PUBLIC` màu mặc định, `WOLF` đỏ, `DEAD` xám, `ROOM` xanh lơ. Ký tự điều khiển trong dòng nhận được bị thay bằng `?`.
 - **Theo dõi ván:** client nhớ pha, vai, sống/chết từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`, tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Phiên tiếp quản giữa ván chỉ biết những gì nhận được sau đó (tới Bước 7).
 - EOF trên stdin (Ctrl-D) cũng được xử lý như `/exit`. Server đóng kết nối khi client chưa thoát → client in `Mat ket noi toi server` và thoát với mã 1.
