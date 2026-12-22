@@ -152,4 +152,23 @@ const char *proto_role_name(SpecialRole r);
 /* Khong phan biet hoa thuong; -1 neu khong co. */
 int proto_find_role(const char *s);
 
+/* Hai vai luon co */
+#define ROLE_NAME_WOLF      "WOLF"
+#define ROLE_NAME_VILLAGER  "VILLAGER"
+
+/* ---- Cac pha cua van (muc 6.2) ---- */
+#define GAME_PHASES(X) \
+    X(ROLE_REVEAL) X(NIGHT) X(WITCH) X(DAY_ANNOUNCE) X(HUNTER) \
+    X(DISCUSS) X(NOMINATE) X(DEFENSE) X(FINAL_VOTE) X(ENDED)
+
+typedef enum {
+#define X(n) PHASE_##n,
+    GAME_PHASES(X)
+#undef X
+    PHASE__COUNT
+} GamePhase;
+
+/* Ten chu hoa, NULL neu ngoai khoang. */
+const char *proto_phase_name(GamePhase p);
+
 #endif

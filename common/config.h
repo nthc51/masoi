@@ -15,6 +15,10 @@
 #define MAX_PLAYERS   12
 #define ROOM_NAME_MAX 32            /* byte, ten phong */
 
+/* Diem xep hang */
+#define SCORE_WIN     3
+#define SCORE_LOSS    1             /* tru khi thua, diem khong xuong duoi 0 */
+
 /* Thoi gian (giay) */
 #define T_ROLE_REVEAL    10
 #define T_NIGHT          60

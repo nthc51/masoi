@@ -102,3 +102,15 @@ int proto_find_role(const char *s)
         if (strcasecmp(g_role_names[i], s) == 0) return i;
     return -1;
 }
+
+static const char *const g_phase_names[PHASE__COUNT] = {
+#define X(n) #n,
+    GAME_PHASES(X)
+#undef X
+};
+
+const char *proto_phase_name(GamePhase p)
+{
+    if ((int)p < 0 || (int)p >= PHASE__COUNT) return NULL;
+    return g_phase_names[p];
+}
