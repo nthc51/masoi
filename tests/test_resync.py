@@ -447,6 +447,22 @@ def t_resync_no_leak(srv):
     close_all(bots)
 
 
+def t_resync_old_votes(srv):
+    """Phieu can dem truoc (muc tieu con song nho duoc cuu) khong duoc hien lai dem sau."""
+    bots, roles = make_game(srv, SEVEN)
+    w, ws, _, _, wi, _, v = seven_roles(roles)
+    all_phase(bots, "NIGHT", 1)
+    night_done(bots, roles, v)
+    until_pre(bots[wi], "EVT|WITCH_INFO|")
+    eq(reply(bots[wi], "WITCH_SAVE"), "OK|WITCH_SAVE|" + v)
+    all_phase(bots, "NOMINATE", 1)
+    for n in SEVEN:
+        eq(reply(bots[n], "NOMINATE_SKIP"), "OK|NOMINATE_SKIP")
+    all_phase(bots, "NIGHT", 2)
+    check_block(rejoin(srv, bots, w), [head(SEVEN), "EVT|ROLE|WOLF|" + ws], "NIGHT", 2)
+    close_all(bots)
+
+
 def t_resync_takeover(srv):
     bots, roles = make_game(srv, FIVE)
     all_phase(bots, "NIGHT", 1)
@@ -524,7 +540,8 @@ def t_client_resync(srv):
 TESTS = [t_back_in_time, t_flapping, t_everyone_gone, t_end_while_away, t_owner_away,
          t_logout_is_quit, t_phase_waits, t_vote_kept, t_reconnect_flood,
          t_reconnect_log_cap, t_keepalive, t_resync_seer, t_resync_wolves, t_resync_witch,
-         t_resync_dead_focus, t_resync_no_leak, t_resync_takeover, t_no_resync, t_client_resync]
+         t_resync_dead_focus, t_resync_no_leak, t_resync_old_votes, t_resync_takeover,
+         t_no_resync, t_client_resync]
 
 if __name__ == "__main__":
     sys.exit(run_suite("test_resync", TESTS))

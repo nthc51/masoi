@@ -2,7 +2,7 @@
 
 > **Nguồn chuẩn là `common/protocol.h`.** Mọi tên lệnh, mã lỗi và chuỗi phản hồi được khai báo một lần ở đó; server và client cùng dùng file này. Tài liệu này mô tả đúng nội dung file đó. Khi thêm hoặc đổi lệnh, sửa `common/protocol.h` trước, rồi cập nhật tài liệu này.
 
-Trạng thái: **Bước 6** — chơi được trọn một ván, có log ván và gửi file log khi ván kết thúc (mục 4.6.8, 6), lịch sử ván `HISTORY` (mục 4.1), giới hạn tốc độ (mục 4.7). Chưa có: giữ chỗ khi mất kết nối + `RESYNC` (Bước 7).
+Trạng thái: **Bước 7** — chơi được trọn một ván, có log ván và gửi file log khi ván kết thúc (mục 4.6.8, 6), lịch sử ván `HISTORY` (mục 4.1), giới hạn tốc độ (mục 4.7), giữ chỗ khi mất kết nối giữa ván và khối `RESYNC` khi đăng nhập lại (mục 4.6.9).
 
 ## 1. Khung thông điệp
 
@@ -194,8 +194,8 @@ Ván đã rời giữa chừng vẫn có trong lịch sử (tính `LOSE`). Ván 
 
 - Mỗi tài khoản chỉ có **một** phiên. Đăng nhập ở nơi khác thì phiên cũ nhận `EVT|KICKED|...` rồi bị đóng; phiên mới đăng nhập bình thường.
 - Gửi `KICKED` là **cố gắng hết sức**: nếu client cũ không đọc (tồn đọng nhiều dữ liệu chưa đọc hoặc chạm giới hạn 256 KB hàng đợi) thì có thể bị ngắt mà không thấy sự kiện này.
-- Mất kết nối = đăng xuất. Nếu đang trong ván thì người đó **rời ván ngay** (mục 4.6.5). Giữ chỗ `T_RECONNECT` và `RESYNC` là việc của Bước 7.
-- **Phiên và phòng:** khi kết nối mất hoặc `LOGOUT`, người đó rời ván (nếu đang chơi) rồi **rời phòng** (cả phòng nhận `EVT|ROOM_LEAVE|u|DISCONNECTED`), yêu cầu xin vào của họ và các lời mời gửi cho họ bị huỷ (không báo cho chính họ). Riêng **đăng nhập nơi khác** (kick phiên cũ) thì **giữ nguyên** chỗ trong phòng và trong ván, quyền chủ phòng, yêu cầu và lời mời; phiên mới nhận thêm, sau `OK|LOGIN`: `EVT|ROOM_INFO` (nếu đang ở phòng), rồi `EVT|JOIN_REQ|u` cho từng yêu cầu đang chờ (nếu là chủ phòng), rồi `EVT|INVITED` cho từng lời mời đang chờ. Giữa ván: xem mục 4.6.6.
+- Mất kết nối **ngoài ván** = đăng xuất. Mất kết nối **giữa ván** thì người đó được giữ chỗ `T_RECONNECT` giây (mục 4.6.9). `LOGOUT` giữa ván vẫn là rời ván ngay (mục 4.6.5).
+- **Phiên và phòng:** khi `LOGOUT`, hoặc khi mất kết nối mà không ở trong ván, người đó **rời phòng** (cả phòng nhận `EVT|ROOM_LEAVE|u|DISCONNECTED`; `LOGOUT` giữa ván thì rời ván trước), yêu cầu xin vào của họ và các lời mời gửi cho họ bị huỷ (không báo cho chính họ). Người mất kết nối giữa ván **vẫn là thành viên phòng**, kể cả quyền chủ phòng, cho tới khi hết hạn giữ chỗ hoặc ván kết thúc. **Đăng nhập nơi khác** (kick phiên cũ) thì giữ nguyên chỗ trong phòng và trong ván, quyền chủ phòng, yêu cầu và lời mời. Mọi phiên mới của người đang ở phòng (đăng nhập lại hoặc tiếp quản) nhận thêm, sau `OK|LOGIN`: `EVT|ROOM_INFO`, rồi `EVT|JOIN_REQ|u` cho từng yêu cầu đang chờ (nếu là chủ phòng); người có lời mời đang chờ nhận `EVT|INVITED` cho từng lời mời; người đang trong ván nhận tiếp khối `RESYNC` (mục 4.6.9).
 
 ### 4.3 Sự kiện
 
@@ -243,7 +243,7 @@ Ghi chú hành vi:
 - `ROLESET` đặt đúng giá trị hiện có → `OK` nhưng **không** phát sự kiện. Đổi thật → cả phòng (kể cả chủ) nhận `EVT|ROLESET`.
 - `INVITE` chỉ mời được người đang online và chưa ở phòng nào. Người nhận lời mời cũng nhận lại `EVT|INVITED` khi đăng nhập lại nơi khác (mục 4.2).
 - Vào phòng bằng bất kỳ đường nào (tạo, `JOIN_ACCEPT`, `INVITE_ACCEPT`) thì yêu cầu xin vào khác và mọi lời mời còn lại của user đó bị huỷ (xem sự kiện `CANCELLED`).
-- Chủ phòng rời (hoặc mất kết nối) → quyền chủ chuyển cho người vào phòng sớm nhất còn lại; phòng hết người thì bị xoá.
+- Chủ phòng rời (hoặc mất kết nối khi không ở trong ván; giữa ván thì chỉ khi hết hạn giữ chỗ hoặc ván kết thúc mà họ chưa quay lại) → quyền chủ chuyển cho người vào phòng sớm nhất còn lại; phòng hết người thì bị xoá.
 - Yêu cầu và lời mời **thuộc về phòng**: khi đổi chủ, chủ mới nhận lại `EVT|JOIN_REQ|u` cho mọi yêu cầu đang chờ. Khi phòng bị xoá hoặc ván bắt đầu, người xin vào nhận `JOIN_RESULT|<id>|CANCELLED` và người được mời nhận `INVITE_END|<id>|CANCELLED` (chủ phòng không nhận gì thêm).
 
 **`ROOM_LIST`** — nhiều dòng, mỗi phòng một dòng, theo id tăng dần:
@@ -346,6 +346,9 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 | `EVT\|GAME_RESULT\|<u>\|<vai>\|<WIN/LOSE>\|<thay đổi>\|<điểm mới>` (`EV_GAME_RESULT`) | người chơi còn trong phòng | ngay sau `GAME_END`, mỗi người trong ván một dòng (kể cả người đã rời) |
 | `EVT\|FILE_BEGIN\|<tên>\|<số byte>` (`EV_FILE_BEGIN`) | người chơi còn trong phòng | sau các `GAME_RESULT`; theo sau là byte thô của file log (mục 4.6.8) |
 | `EVT\|FILE_END\|<tên>` (`EV_FILE_END`) | người chơi còn trong phòng | ngay sau byte cuối của file |
+| `EVT\|PLAYER_DC\|<u>` (`EV_PLAYER_DC`) | người chơi còn trong phòng | `u` mất kết nối giữa ván, đang được giữ chỗ (mục 4.6.9) |
+| `EVT\|PLAYER_BACK\|<u>` (`EV_PLAYER_BACK`) | người chơi còn trong phòng, trừ `u` | `u` đã đăng nhập lại trong hạn giữ chỗ |
+| `EVT\|RESYNC\|...`, `EVT\|RESYNC_INFO\|...`, `EVT\|POTIONS\|...` (`EV_RESYNC`, `EV_RESYNC_INFO`, `EV_POTIONS`) | phiên mới của người đang trong ván (riêng) | trong khối `RESYNC` (mục 4.6.9) |
 
 **Giá trị**
 
@@ -360,7 +363,7 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 
 `<thay đổi>` là điểm mới − điểm cũ: `+3`, `-1`, hoặc `0` (đang 0 điểm mà thua). Điểm được ghi vào `data/accounts.txt` ngay khi ván kết thúc; người rời ván luôn là `LOSE`.
 
-**Bí mật vai.** Vai của người khác chỉ xuất hiện trong `EVT|DEATH`, `EVT|GAME_RESULT`, danh sách đồng đội trong `EVT|ROLE` của Sói, và kết quả soi gửi riêng cho người soi, và nội dung file log ván (chỉ gửi **sau** `GAME_END`). `EVT|WITCH_INFO` và `EVT|WOLF_VOTE` chỉ gửi đúng người.
+**Bí mật vai.** Vai của người khác chỉ xuất hiện trong `EVT|DEATH`, `EVT|GAME_RESULT`, danh sách đồng đội trong `EVT|ROLE` của Sói, kết quả soi gửi riêng cho người soi (gửi lại trong `RESYNC_INFO` cho đúng người đó), vai người đã chết trong `EVT|RESYNC`, và nội dung file log ván (chỉ gửi **sau** `GAME_END`). `EVT|WITCH_INFO`, `EVT|POTIONS` và `EVT|WOLF_VOTE` chỉ gửi đúng người.
 
 #### 4.6.4 Pha, hẹn giờ và thứ tự dòng
 
@@ -379,6 +382,8 @@ Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
 
 `ROLE_REVEAL`, `DAY_ANNOUNCE`, `DISCUSS` luôn chạy hết giờ.
 
+**Người mất kết nối** (đang được giữ chỗ) vẫn tính là còn sống và còn việc phải làm: pha **không** kết thúc sớm vì họ vắng, và nếu họ chưa làm gì khi hết giờ thì tính là bỏ qua. Phiếu và hành động đã gửi **trước khi** mất kết nối vẫn được tính.
+
 - Pha `WITCH` có mỗi đêm khi Phù thủy còn sống, kể cả khi đã hết bình.
 - Người chết ban đêm được công bố (`DEATH`) trước `PHASE|DAY_ANNOUNCE`; nếu đã đủ điều kiện thắng thì ván kết thúc khi hết `DAY_ANNOUNCE` (có Thợ săn vừa chết thì bắn trước, xét sau).
 - Thợ săn chết trong đêm: `DAY_ANNOUNCE` → `HUNTER` → `DISCUSS`. Thợ săn bị treo: `FINAL_VOTE` → `HUNTER` → `NIGHT`.
@@ -391,22 +396,24 @@ Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
 3. `HUNTER_TURN` (nếu vào `HUNTER`)
 4. `WITCH_INFO` (riêng, nếu vào `WITCH`)
 5. `PHASE` của pha mới
-6. nếu pha mới là `ENDED`: `GAME_END`, các `GAME_RESULT`, file log (`FILE_BEGIN`, byte thô, `FILE_END`), rồi `ROOM_INFO` (phòng đã về `WAITING`) — **trừ khi có người rời làm ván kết thúc**, khi đó theo thứ tự dưới đây
+6. nếu pha mới là `ENDED`: `GAME_END`, các `GAME_RESULT`, file log (`FILE_BEGIN`, byte thô, `FILE_END`), rồi `ROOM_LEAVE|u|DISCONNECTED` (và `ROOM_OWNER` nếu là chủ) cho người đang mất kết nối, rồi `ROOM_INFO` (phòng đã về `WAITING`) — **trừ khi có người rời làm ván kết thúc**, khi đó theo thứ tự dưới đây
 
-**Thứ tự khi việc rời ván làm ván kết thúc:** `DEATH` (`QUIT`; không có nếu người rời đã chết) → `ROOM_LEAVE` (và `ROOM_OWNER` nếu chủ rời) → `PHASE|ENDED` → `GAME_END` → `GAME_RESULT`… → file log → `ROOM_INFO`. Phần từ `PHASE|ENDED` chạy ở vòng server kế tiếp, sau khi người rời đã ra khỏi phòng. Nếu việc rời ván làm xong sớm một pha, các dòng của lần đổi pha đó (ví dụ `NOMINATE_RESULT`) đến trước `ROOM_LEAVE`.
+**Thứ tự khi việc rời ván làm ván kết thúc:** `DEATH` (`QUIT`; không có nếu người rời đã chết) → `ROOM_LEAVE` (và `ROOM_OWNER` nếu chủ rời) → `PHASE|ENDED` → `GAME_END` → `GAME_RESULT`… → file log → `ROOM_LEAVE|DISCONNECTED` của người đang mất kết nối → `ROOM_INFO`. Phần từ `PHASE|ENDED` chạy ở vòng server kế tiếp, sau khi người rời đã ra khỏi phòng. Nếu việc rời ván làm xong sớm một pha, các dòng của lần đổi pha đó (ví dụ `NOMINATE_RESULT`) đến trước `ROOM_LEAVE`.
+
+**Ván kết thúc khi có người đang mất kết nối:** họ **không** bị tính là rời ván, được chấm điểm theo phe như mọi người, không nhận file, và bị đưa ra khỏi phòng với lý do `DISCONNECTED` sau khối file, trước `ROOM_INFO`. "Đang mất kết nối" ở đây là tài khoản không có phiên nào lúc đó.
 
 #### 4.6.5 Rời ván
 
-`QUIT_GAME`, `ROOM_LEAVE`, `LOGOUT` và mất kết nối giữa ván đều là **rời ván**:
+`QUIT_GAME`, `ROOM_LEAVE`, `LOGOUT` giữa ván và **mất kết nối quá `T_RECONNECT`** đều là **rời ván**. Mất kết nối chưa quá hạn thì chỉ là giữ chỗ (mục 4.6.9).
 
 - Người đó chết ngay (nếu còn sống): người chơi còn lại nhận `EVT|DEATH|u|<vai>|QUIT`, sau đó server xét thắng thua. Người rời không nhận dòng nào của ván nữa, kể cả `DEATH` của chính mình.
-- Người đó **rời phòng** luôn (`EVT|ROOM_LEAVE|u|LEFT` với `QUIT_GAME`/`ROOM_LEAVE`, `DISCONNECTED` với `LOGOUT`/mất kết nối) và vào phòng khác được ngay. Phản hồi: `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`.
+- Người đó **rời phòng** luôn (`EVT|ROOM_LEAVE|u|LEFT` với `QUIT_GAME`/`ROOM_LEAVE`, `DISCONNECTED` với `LOGOUT`/hết hạn giữ chỗ) và vào phòng khác được ngay. Phản hồi: `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`.
 - Bị tính **thua** khi chấm điểm, kể cả khi đã chết từ trước và phe mình thắng.
 - **Ngoại lệ:** khi ván đã sang `ENDED` (đang chờ gửi phần kết thúc), rời phòng chỉ là rời phòng: không tính là rời ván, điểm chấm theo phe, không ghi `QUIT_GAME`.
 
 #### 4.6.6 Đăng nhập nơi khác giữa ván
 
-Phiên mới **tiếp quản chỗ**: không có `DEATH`, phiên cũ nhận `KICKED`, phiên mới nhận `EVT|ROOM_INFO` rồi các sự kiện tiếp theo và gửi được lệnh trong ván. Server **chưa** gửi lại vai, pha hay kết quả soi cho phiên mới (`RESYNC`, Bước 7).
+Phiên mới **tiếp quản chỗ**: không có `DEATH`, `PLAYER_DC` hay `PLAYER_BACK`, phiên cũ nhận `KICKED`, phiên mới nhận `EVT|ROOM_INFO`, khối `RESYNC` (mục 4.6.9), rồi các sự kiện tiếp theo và gửi được lệnh trong ván.
 
 #### 4.6.7 Chat theo kênh
 
@@ -434,10 +441,10 @@ EVT|FILE_BEGIN|game_7.log|<số byte>\n
 
 - Sau `\n` của `FILE_BEGIN` là **đúng** `<số byte>` byte nội dung file. Server không chèn gì: `FILE_END` bắt đầu ngay sau byte cuối. Nội dung có nhiều `\n` và có thể chứa dòng trông như thông điệp giao thức, nên **client phải đọc theo số byte**, không tách dòng.
 - Ba phần được xếp vào hàng đợi ra liền nhau, không dòng nào chen giữa. Một lần `recv` có thể chứa cả dòng trước, byte file và dòng sau, hoặc chỉ một mẩu của chúng.
-- **Ai nhận:** người chơi còn trong phòng lúc ván kết thúc, kể cả người đã chết. Người đã rời ván không nhận.
-- **Không gửi file** khi không mở, ghi hoặc đọc lại được log (`server.log` có dòng `ERROR`); `GAME_END`, `GAME_RESULT`, `ROOM_INFO` vẫn gửi như thường. Ván bị hủy do tắt server cũng không gửi.
+- **Ai nhận:** người chơi còn trong phòng và đang có kết nối lúc ván kết thúc, kể cả người đã chết. Người đã rời ván và người đang mất kết nối không nhận.
+- **Không gửi file** khi không mở, ghi hoặc đọc lại được log, hoặc khi file lớn hơn `GAMELOG_SEND_MAX` = 192 KB (`server.log` có dòng `ERROR`); `GAME_END`, `GAME_RESULT`, `ROOM_INFO` vẫn gửi như thường. Ván bị hủy do tắt server cũng không gửi.
 - **Tên hợp lệ:** `[A-Za-z0-9_.-]{1,64}`, không bắt đầu bằng `.`; server luôn đặt `game_<id>.log`.
-- File nằm trong hàng đợi ra nên chịu giới hạn `OUTQ_LIMIT` = 256 KB (mục 5): file vượt giới hạn thì người nhận bị ngắt. Phiếu cắn đã được chặn ở 64 KB (mục 6) nên chỉ ván dài bất thường mới tới mức đó.
+- File nằm trong hàng đợi ra nên chịu giới hạn `OUTQ_LIMIT` = 256 KB (mục 5); `GAMELOG_SEND_MAX` chừa 64 KB cho các dòng kết quả. Phiếu cắn và các dòng rớt/vào lại đã được chặn ở 64 KB (mục 6) nên chỉ ván dài bất thường mới tới mức đó.
 
 **Client đi kèm** (`client/filerecv.c`) ghi vào `downloads/<tên>.part.<pid>` (tính từ thư mục đang chạy client), thấy `FILE_END` đúng tên mới đổi thành `downloads/<tên>` (ghi đè file cùng tên):
 
@@ -451,11 +458,67 @@ EVT|FILE_BEGIN|game_7.log|<số byte>\n
 
 Client bị dừng bằng Ctrl+C giữa lúc nhận có thể để lại file `.part.<pid>`.
 
+#### 4.6.9 Giữ chỗ khi mất kết nối và `RESYNC`
+
+**Giữ chỗ.** Khi một người đang trong ván (sống hoặc đã chết, chưa rời ván) mất kết nối:
+
+- Người chơi còn lại nhận `EVT|PLAYER_DC|u`. Người đó vẫn là thành viên phòng (vẫn là chủ phòng nếu đang là chủ) và vẫn được tính như trước: còn sống thì vẫn còn sống.
+- Hạn giữ chỗ là `T_RECONNECT` = 90 s × `WW_TIME_SCALE`. **Mỗi lần** mất kết nối được trọn hạn mới.
+- Đăng nhập lại trong hạn: người khác nhận `EVT|PLAYER_BACK|u`, người quay lại nhận `OK|LOGIN`, `EVT|ROOM_INFO` và khối `RESYNC`.
+- Quá hạn: như chủ động rời ván (mục 4.6.5): `EVT|DEATH|u|<vai>|QUIT` (nếu còn sống), xét thắng thua, `EVT|ROOM_LEAVE|u|DISCONNECTED`, tính thua.
+- Ván kết thúc trước khi họ quay lại: xem mục 4.6.4. Đăng nhập trong khoảng rất ngắn ván đã `ENDED` mà chưa gửi phần kết thúc thì không có `PLAYER_BACK` và không có `RESYNC`, nhưng vẫn tính là đang kết nối.
+- Người rớt đúng lúc server đang gửi `GAME_START` có thể khiến người khác thấy `PLAYER_DC` trước `GAME_START`.
+- Khóa đăng nhập (mục 4.1) áp dụng cả lúc quay lại: tài khoản đang bị khóa thì phải đợi, hạn giữ chỗ vẫn chạy.
+
+**Khối `RESYNC`.** Gửi cho **mọi phiên mới** của người đang trong ván (kết nối lại và tiếp quản), sau `OK|LOGIN` và `EVT|ROOM_INFO`, các dòng liền nhau theo đúng thứ tự:
+
+| Dòng | Khi nào |
+|---|---|
+| `EVT\|RESYNC\|<game_id>\|<n>\|<tâm điểm>\|<u>:<ALIVE/DEAD>:<vai/->:<ON/OFF>,...` | luôn có; người chơi theo thứ tự chỗ ngồi. `<vai>` chỉ có khi `DEAD`, người còn sống (kể cả chính mình) là `-`. `ON` = tài khoản đang có phiên, `OFF` = không (người đã rời ván mà đang đăng nhập cũng là `ON`). `<tâm điểm>`: người trên giàn ở `DEFENSE`/`FINAL_VOTE`, Thợ săn đang chờ bắn ở `HUNTER`, còn lại `-` |
+| `EVT\|ROLE\|<vai>\|<đồng đội/->` | luôn có, như lúc bắt đầu ván |
+| `EVT\|RESYNC_INFO\|<đêm>\|<nội dung>` | mỗi kết quả riêng đã nhận, theo thứ tự nhận; nội dung là dòng gốc bỏ tiền tố `OK\|`/`EVT\|`: `SEE\|u\|WOLF`, `WOLFSEER\|u\|SEER`, `WITCH_INFO\|u\|1\|1` |
+| `EVT\|POTIONS\|<cứu 0/1>\|<độc 0/1>` | người nhận là Phù thủy còn sống: số bình còn **hiện tại** |
+| `EVT\|WOLF_VOTE\|<sói>\|<mục tiêu>` | pha `NIGHT`, người nhận là Sói còn sống: phiếu đêm nay của từng Sói còn sống (mục tiêu còn sống) |
+| `EVT\|PHASE\|<pha>\|<ngày>\|<giây còn lại>` | luôn có, dòng **cuối** khối; giây làm tròn lên, tối thiểu 0 |
+
+Giá trị: `ALIVE` (`VAL_ALIVE`), `DEAD` (`VAL_DEAD`), `ON`/`OFF` (`VAL_ON`/`VAL_OFF`).
+
+Ví dụ lấy từ server thật (ván 7 người, đêm 2, `gus` đã chết). `ann` là Sói tiên tri, đồng đội `bob` đã chọn cắn `dan`:
+
+```
+OK|LOGIN|ann
+EVT|ROOM_INFO|1|G|ann|PLAYING|7/12|ann,bob,cid,dan,eve,fay,gus|WOLFSEER,SEER,GUARD,WITCH,HUNTER,ELDER,IDIOT
+EVT|RESYNC|1|7|-|ann:ALIVE:-:ON,bob:ALIVE:-:ON,cid:ALIVE:-:ON,dan:ALIVE:-:ON,eve:ALIVE:-:ON,fay:ALIVE:-:ON,gus:DEAD:VILLAGER:ON
+EVT|ROLE|WOLFSEER|bob
+EVT|RESYNC_INFO|1|WOLFSEER|fay|SEER
+EVT|WOLF_VOTE|bob|dan
+EVT|PHASE|NIGHT|2|3
+```
+
+Cùng ván đó, Phù thủy `cid`:
+
+```
+OK|LOGIN|cid
+EVT|ROOM_INFO|1|G|ann|PLAYING|7/12|ann,bob,cid,dan,eve,fay,gus|WOLFSEER,SEER,GUARD,WITCH,HUNTER,ELDER,IDIOT
+EVT|RESYNC|1|7|-|ann:ALIVE:-:ON,bob:ALIVE:-:ON,cid:ALIVE:-:ON,dan:ALIVE:-:ON,eve:ALIVE:-:ON,fay:ALIVE:-:ON,gus:DEAD:VILLAGER:ON
+EVT|ROLE|WITCH|-
+EVT|RESYNC_INFO|1|WITCH_INFO|gus|1|1
+EVT|POTIONS|1|1
+EVT|PHASE|NIGHT|2|3
+```
+
+**`RESYNC` không chứa:**
+
+- mình đã hành động hay bỏ phiếu trong pha này chưa (làm lại việc chỉ được làm một lần thì bị từ chối, thường là `ALREADY_ACTED`, Phù thủy dùng lại bình đã dùng thì `NO_POTION`; `WOLF_VOTE` vẫn đổi được, và Sói thấy phiếu hiện tại của mình trong khối);
+- những người Bảo vệ đã chọn (kể cả đêm trước);
+- Phù thủy đã cứu hay đầu độc ai;
+- kết quả các lần đề cử, treo/tha đã qua và nguyên nhân chết.
+
 ### 4.7 Giới hạn tốc độ
 
 `CHAT`, `WOLF_VOTE` và `HISTORY` dùng **chung một xô token** cho mỗi kết nối: chứa tối đa `RATE_BURST` = 10, hồi `RATE_PER_SEC` = 5 token mỗi giây **thật** (không nhân `WW_TIME_SCALE`). Mỗi lệnh qua được bước này tốn 1 token, kể cả khi sau đó bị từ chối vì lý do khác. Hết token → `ERR|<CMD>|RATE_LIMIT|...`, lệnh không có tác dụng, kết nối không bị ngắt.
 
-- Đăng nhập nơi khác (tiếp quản) thì phiên mới **nhận lại xô của phiên cũ**, không được đầy lại.
+- Xô đi theo **tài khoản**: đăng nhập nơi khác (tiếp quản) thì phiên mới nhận lại xô của phiên cũ; ngắt kết nối hoặc `LOGOUT` rồi đăng nhập lại cũng không được đầy lại (server nhớ xô của `MAX_CLIENTS` = 200 phiên kết thúc gần nhất, trong bộ nhớ). Xô chỉ hồi theo thời gian.
 - Vị trí trong thứ tự kiểm tra (sau `BAD_FIELDS`, `AUTH_REQUIRED`): `CHAT` và `HISTORY` kiểm tra hạn mức trước mọi kiểm tra riêng; `WOLF_VOTE` kiểm tra sau `NOT_IN_GAME` (người không ở trong ván không tốn token) và trước `BAD_TARGET`.
 - `server.log` chỉ ghi `RATE_LIMIT <CMD>` ở lần từ chối đầu của mỗi đợt (đợt mới bắt đầu sau khi lại có lệnh được nhận).
 
@@ -465,6 +528,7 @@ Client bị dừng bằng Ctrl+C giữa lúc nhận có thể để lại file `
 - **Đọc công bằng:** mỗi vòng `poll`, server đọc tối đa `READ_BUDGET` = 64 KB từ một kết nối.
 - **Đóng kết nối:** khi server chủ động đóng, nó cố gửi hết hàng đợi ra trước khi đóng. Client nên in cả dòng cuối nếu dòng đó không có `\n`.
 - Client rớt đột ngột (RST) không làm server dừng: server bỏ qua `SIGPIPE`.
+- **Rớt mạng không có FIN** (rút dây, mất wifi): server bật TCP keepalive trên mỗi kết nối (`KEEPALIVE_IDLE` = 15 s, `KEEPALIVE_INTVL` = 5 s, `KEEPALIVE_CNT` = 3) và `TCP_USER_TIMEOUT` = 30 s cho dữ liệu chưa được xác nhận, nên phát hiện trong khoảng 30 giây (giây thật, không nhân `WW_TIME_SCALE`). Một client còn sống nhưng dừng đọc quá lâu (ví dụ Ctrl+Z) khi cửa sổ TCP đã đầy cũng có thể bị ngắt theo cách này.
 
 ## 6. Lưu trữ và log server
 
@@ -534,6 +598,7 @@ Các dòng khác, cũng lấy từ server thật (ván 7 người):
 - Phiếu đề cử cho người đã chết/rời ván trước khi kiểm ghi `<người bầu>:<mục tiêu>(huy)`. Phiếu của người rời ván sau khi đã bầu không còn trong dòng kết quả (dòng hành động của họ vẫn còn).
 - Người trên giàn rời ván giữa `FINAL_VOTE`: dòng `KET QUA TREO` có thêm ` | da roi van` ở cuối.
 - Phiếu cắn lặp lại đúng mục tiêu cũ trong đêm không ghi. Khi log đã đạt `GAMELOG_VOTE_MAX` = 64 KB thì ghi một dòng `(log qua dai: luoc bo bot cac dong lap lai)` và bỏ các dòng phiếu cắn, `mat ket noi`, `ket noi lai` sau đó; mọi dòng khác vẫn ghi. File lớn hơn `GAMELOG_SEND_MAX` = 192 KB thì không gửi cho ai (`server.log` có một dòng `ERROR`), kết quả vẫn gửi đủ.
+- Rớt và vào lại giữa ván ghi `<u> mat ket noi` và `<u> ket noi lai` (có giờ ở đầu dòng như các dòng khác); quá hạn giữ chỗ thì ghi như rời ván (`<u> roi van`). Tiếp quản không ghi.
 - Ký tự điều khiển bị thay bằng `?`. Chat **không** ghi vào log ván.
 
 **`logs/games/index.txt`** — mỗi ván kết thúc thêm một dòng `id|end_unix|bên thắng|u:VAI:WIN/LOSE:thay đổi,...` (mọi người trong ván, kể cả người đã rời):
@@ -562,6 +627,7 @@ Dòng cuối bị cắt dở và dòng hỏng bị bỏ qua khi đọc; trước
 | `LOGIN`, `LOGIN_FAIL`, `LOGIN_LOCKED` | đăng nhập; trường hợp `ALREADY_LOGGED_IN` ghi là `LOGIN_FAIL ALREADY_LOGGED_IN <u>` |
 | `LOGOUT`, `CHPASS`, `CHPASS_FAIL` | đăng xuất, đổi mật khẩu |
 | `KICK_OLD_SESSION` | phiên cũ bị đá vì đăng nhập nơi khác |
+| `PLAYER_DC`, `PLAYER_BACK` | mất kết nối giữa ván / đăng nhập lại trong hạn giữ chỗ (`room=`) |
 | `ACCESS_DENIED` | lệnh bị từ chối vì chưa đăng nhập; lệnh chủ phòng (kể cả `START`) do người không phải chủ gửi (`<CMD> khong phai chu phong`) hoặc do người không ở phòng nào gửi (`<CMD> khong o phong nao`); lệnh trong ván bị từ chối (`<CMD> <mã>`, mục 4.6.2) |
 | `ROOM_CREATE`, `ROOM_DELETE` | tạo phòng (`id= name=`); phòng bị xoá khi hết người (`id=`) |
 | `ROOM_JOIN`, `ROOM_LEAVE` | thành viên vào phòng (`id=`); ra khỏi phòng (`id= reason=LEFT/KICKED/DISCONNECTED`) |
@@ -572,10 +638,10 @@ Dòng cuối bị cắt dở và dòng hỏng bị bỏ qua khi đọc; trước
 | `KICK` | chủ phòng đuổi thành viên (`id= target=`) |
 | `GAME_START` | bắt đầu ván (`room= game= n= players=`; `user` là chủ phòng) |
 | `GAME_END` | ván kết thúc (`room= game= winner=`) |
-| `QUIT_GAME` | rời ván (`room=`; thêm `via=ROOM_LEAVE` hoặc `via=SESSION_END` khi không dùng lệnh `QUIT_GAME`) |
+| `QUIT_GAME` | rời ván (`room=`; thêm `via=ROOM_LEAVE`, `via=SESSION_END` hoặc `via=RECONNECT_TIMEOUT` khi không dùng lệnh `QUIT_GAME`) |
 | `GAME_ABORT` | ván bị hủy do tắt server (`room= game=`) |
 | `RATE_LIMIT` | lần từ chối đầu của mỗi đợt gửi quá nhanh (chi tiết là tên lệnh, mục 4.7) |
-| `ERROR` | không ghi được điểm; không đặt được hẹn giờ; không tạo được thư mục `logs/games`; không mở, ghi hoặc đọc lại được log ván; không ghi được `index.txt` (lịch sử ván) |
+| `ERROR` | không ghi được điểm; không đặt được hẹn giờ; không tạo được thư mục `logs/games`; không mở, ghi hoặc đọc lại được log ván; không ghi được `index.txt` (lịch sử ván); log ván quá lớn nên không gửi; hết bộ nhớ khi dựng khối `RESYNC` |
 
 ## 7. Client terminal (`./bin/client [host] [port]`)
 
@@ -622,7 +688,7 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/quit` | `QUIT_GAME` (rời ván; **không** thoát client) |
 | `/vote <u>` | `WOLF_VOTE\|u` khi pha là `NIGHT`, ngược lại `NOMINATE\|u` |
 | `/skip` | `WITCH_SKIP` khi pha là `WITCH`, ngược lại `NOMINATE_SKIP` |
-| `/status` | không gửi; client in pha, ngày, số giây còn lại, vai của mình (kèm đồng đội nếu là Sói), danh sách sống/chết |
+| `/status` | không gửi; client in pha, ngày, số giây còn lại, vai của mình (kèm đồng đội nếu là Sói), danh sách sống/chết (người sống đang mất kết nối có ghi chú `(mat ket noi)`) |
 | `/exit` | không gửi; client chờ thêm tối đa 500 ms để nhận nốt phản hồi rồi thoát với mã 0 |
 | dòng không bắt đầu bằng `/` | `CHAT\|<dòng>` |
 | `/<lệnh lạ>` | không gửi; client báo lỗi |
@@ -630,5 +696,5 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 - Dòng kết quả dài hơn `MAX_LINE` không được gửi (không cắt cụt); client báo lỗi.
 - File log ván nhận được lưu vào `downloads/game_<id>.log` (mục 4.6.8); client in `Da luu log van vao downloads/game_<id>.log (<n> byte)` thay cho hai dòng `FILE_BEGIN`/`FILE_END`.
 - Màu hiển thị: `OK` xanh lá, `ERR` đỏ, `EVT` vàng, thông báo của client xanh lơ. Riêng `EVT|CHAT`: `PUBLIC` màu mặc định, `WOLF` đỏ, `DEAD` xám, `ROOM` xanh lơ. Ký tự điều khiển trong dòng nhận được bị thay bằng `?`.
-- **Theo dõi ván:** client nhớ pha, vai, sống/chết từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`, tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Phiên tiếp quản giữa ván chỉ biết những gì nhận được sau đó (tới Bước 7).
+- **Theo dõi ván:** client nhớ pha, vai, sống/chết từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`/`PLAYER_DC`/`PLAYER_BACK` (hoặc nạp lại từ khối `RESYNC`), tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Sau `RESYNC`, `/status` không cho biết ai đang trên giàn (xem dòng `EVT|RESYNC` in ra). Client **không tự kết nối lại**: mở lại client rồi `/login`.
 - EOF trên stdin (Ctrl-D) cũng được xử lý như `/exit`. Server đóng kết nối khi client chưa thoát → client in `Mat ket noi toi server` và thoát với mã 1.
