@@ -1,0 +1,148 @@
+/* Theo doi van o client. */
+#include "game_view.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../common/protocol.h"
+
+static const int MARKS_S[] = { 30, 10, 5 };
+#define N_MARKS ((int)(sizeof MARKS_S / sizeof MARKS_S[0]))
+
+void gv_init(GameView *v)
+{
+    memset(v, 0, sizeof *v);
+}
+
+const char *gv_phase(const GameView *v)
+{
+    return v->phase;
+}
+
+/* EVT|GAME_START|<id>|<n>|u1,u2,... */
+static void on_start(GameView *v, const char *list)
+{
+    gv_init(v);
+    while (*list != '\0' && v->n < MAX_PLAYERS) {
+        size_t l = strcspn(list, ",");
+        snprintf(v->name[v->n], sizeof v->name[0], "%.*s", (int)l, list);
+        v->n++;
+        list += l;
+        if (*list == ',') list++;
+    }
+}
+
+/* EVT|PHASE|<pha>|<ngay>|<giay>. Moc >= do dai pha thi khong nhac. */
+static void on_phase(GameView *v, const char *phase, const char *day,
+                     const char *secs, long long now_ms)
+{
+    long s = strtol(secs, NULL, 10);
+    if (strcmp(phase, proto_phase_name(PHASE_ENDED)) == 0) phase = "";
+    snprintf(v->phase, sizeof v->phase, "%s", phase);
+    v->day = (int)strtol(day, NULL, 10);
+    v->deadline_ms = now_ms + (long long)s * 1000;
+    v->reminded = 0;
+    for (int i = 0; i < N_MARKS; i++)
+        if (MARKS_S[i] >= s) v->reminded |= 1u << i;
+}
+
+static void on_death(GameView *v, const char *user)
+{
+    for (int i = 0; i < v->n; i++)
+        if (strcmp(v->name[i], user) == 0) v->dead[i] = 1;
+}
+
+/* Phan hoi cho biet minh da ra khoi van. */
+static int left_game(const char *cmd)
+{
+    return strcmp(cmd, proto_cmd_info(CMD_QUIT_GAME)->name) == 0
+        || strcmp(cmd, proto_cmd_info(CMD_ROOM_LEAVE)->name) == 0
+        || strcmp(cmd, proto_cmd_info(CMD_LOGOUT)->name) == 0;
+}
+
+void gv_feed(GameView *v, const char *line, long long now_ms)
+{
+    char copy[MAX_LINE + 1];
+    char *f[PROTO_MAX_FIELDS];
+    snprintf(copy, sizeof copy, "%s", line);
+    int n = proto_split(copy, f, PROTO_MAX_FIELDS);
+    if (n < 2) return;
+    if (strcmp(f[0], "OK") == 0) {
+        if (left_game(f[1])) gv_init(v);
+        return;
+    }
+    if (strcmp(f[0], "EVT") != 0) return;
+    const char *ev = f[1];
+    if (strcmp(ev, EV_GAME_START) == 0 && n >= 5) {
+        on_start(v, f[4]);
+    } else if (strcmp(ev, EV_ROLE) == 0 && n >= 4) {
+        snprintf(v->role, sizeof v->role, "%s", f[2]);
+        snprintf(v->mates, sizeof v->mates, "%s", strcmp(f[3], "-") == 0 ? "" : f[3]);
+    } else if (strcmp(ev, EV_PHASE) == 0 && n >= 5) {
+        on_phase(v, f[2], f[3], f[4], now_ms);
+    } else if (strcmp(ev, EV_DEATH) == 0 && n >= 3) {
+        on_death(v, f[2]);
+    } else if (strcmp(ev, EV_GAME_END) == 0) {
+        gv_init(v);
+    }
+}
+
+/* Noi cac ten co dead == want, cach nhau ", "; rong thi "-". */
+static void join_names(const GameView *v, int want, char *out, size_t outsz)
+{
+    size_t pos = 0;
+    snprintf(out, outsz, "-");
+    for (int i = 0; i < v->n; i++) {
+        if (v->dead[i] != want) continue;
+        int w = snprintf(out + pos, outsz - pos, "%s%s", pos ? ", " : "", v->name[i]);
+        if (w < 0 || (size_t)w >= outsz - pos) return;
+        pos += (size_t)w;
+    }
+}
+
+int gv_status(const GameView *v, long long now_ms, char *out, size_t outsz)
+{
+    if (v->phase[0] == '\0' && v->n == 0) {
+        snprintf(out, outsz, "Khong trong van nao");
+        return 0;
+    }
+    long long left = v->phase[0] != '\0' ? v->deadline_ms - now_ms : 0;
+    if (left < 0) left = 0;
+    char alive[MAX_PLAYERS * (USERNAME_MAX + 2) + 1];
+    char gone[sizeof alive];
+    join_names(v, 0, alive, sizeof alive);
+    join_names(v, 1, gone, sizeof gone);
+    snprintf(out, outsz, "Pha %s (ngay %d), con %lld s. Vai: %s%s%s%s. Song: %s. Chet: %s",
+             v->phase[0] ? v->phase : "-", v->day, (left + 999) / 1000,
+             v->role[0] ? v->role : "?",
+             v->mates[0] ? " (Soi: " : "", v->mates, v->mates[0] ? ")" : "",
+             alive, gone);
+    return 1;
+}
+
+int gv_tick(GameView *v, long long now_ms, char *out, size_t outsz)
+{
+    if (v->phase[0] == '\0') return 0;
+    long long left = v->deadline_ms - now_ms;
+    int mark = 0;                    /* moc nho nhat vua qua */
+    for (int i = 0; i < N_MARKS; i++) {
+        if ((v->reminded & (1u << i)) || left > MARKS_S[i] * 1000LL) continue;
+        v->reminded |= 1u << i;
+        mark = MARKS_S[i];
+    }
+    if (mark == 0 || left <= 0) return 0;
+    snprintf(out, outsz, "Con %d giay (pha %s)", mark, v->phase);
+    return 1;
+}
+
+int gv_poll_timeout(const GameView *v, long long now_ms)
+{
+    if (v->phase[0] == '\0' || now_ms >= v->deadline_ms) return -1;
+    for (int i = 0; i < N_MARKS; i++) {      /* moc lon nhat con lai = som nhat */
+        if (v->reminded & (1u << i)) continue;
+        long long ms = v->deadline_ms - MARKS_S[i] * 1000LL - now_ms;
+        return ms > 0 ? (int)ms : 0;
+    }
+    return -1;
+}

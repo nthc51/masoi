@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../common/config.h"
+#include "../common/protocol.h"
 
 static const char HELP_TEXT[] =
     "Lenh: /ping  /raw <dong giao thuc>  /help  /exit (thoat)\n"
@@ -17,6 +18,7 @@ static const char HELP_TEXT[] =
     "Trong van: /start  /bite <ten>  /wsee <ten>  /see <ten>  /guard <ten>\n"
     "           /save  /poison <ten>  /pass  /nominate <ten>  /noone\n"
     "           /hang  /spare  /shoot <ten>  /quit (roi van)\n"
+    "           /vote <ten>  /skip (theo pha)  /status\n"
     "Dong khong bat dau bang '/' duoc gui thanh CHAT.";
 
 /* Ghi thong bao vao out, tra ve act. */
@@ -139,7 +141,19 @@ static ClAction do_acct(const AcctCmd *c, const char *arg, char *out, size_t out
     return emit(out, outsz, c->proto, body);
 }
 
-ClAction cmd_translate(const char *input, char *out, size_t outsz)
+/* Lenh doi theo pha: /vote, /skip. */
+static ClAction do_by_phase(int vote, const char *phase, const char *arg,
+                            char *out, size_t outsz)
+{
+    GamePhase when = vote ? PHASE_NIGHT : PHASE_WITCH;
+    int match = phase != NULL && strcmp(phase, proto_phase_name(when)) == 0;
+    AcctCmd c = { "skip", match ? "WITCH_SKIP" : "NOMINATE_SKIP", "Dung: /skip", 0, 0, 0 };
+    if (vote)
+        c = (AcctCmd){ "vote", match ? "WOLF_VOTE" : "NOMINATE", "Dung: /vote <ten>", 1, 1, 0 };
+    return do_acct(&c, arg, out, outsz);
+}
+
+ClAction cmd_translate(const char *input, const char *phase, char *out, size_t outsz)
 {
     if (outsz > 0) out[0] = '\0';
     if (input == NULL || input[0] == '\0') return CL_NONE;
@@ -152,6 +166,12 @@ ClAction cmd_translate(const char *input, char *out, size_t outsz)
 
     if (is_cmd(word, wlen, "ping")) return emit(out, outsz, "PING", "");
     if (is_cmd(word, wlen, "exit")) return CL_QUIT;
+    if (is_cmd(word, wlen, "vote")) return do_by_phase(1, phase, arg, out, outsz);
+    if (is_cmd(word, wlen, "skip")) return do_by_phase(0, phase, arg, out, outsz);
+    if (is_cmd(word, wlen, "status")) {
+        if (*arg != '\0') return say(CL_LOCAL_ERR, out, outsz, "Dung: /status");
+        return CL_STATUS;
+    }
     if (is_cmd(word, wlen, "help")) return say(CL_NONE, out, outsz, HELP_TEXT);
     if (is_cmd(word, wlen, "raw")) {
         if (*arg == '\0') return say(CL_LOCAL_ERR, out, outsz, "Dung: /raw <dong giao thuc>");

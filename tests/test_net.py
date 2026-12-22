@@ -6,6 +6,7 @@ Cach chay: python3 tests/test_net.py bin/server
 """
 import os
 import re
+import select
 import shlex
 import socket
 import struct
@@ -402,6 +403,79 @@ def test_client_lost_connection(srv):
     expect("Mat ket noi toi server" in out, "thieu thong bao: %r" % out)
 
 
+def read_until(p, buf, pat, timeout):
+    """Doc stdout client (khong chan qua timeout) den khi khop regex pat."""
+    deadline = time.monotonic() + timeout * SLOW
+    while True:
+        m = re.search(pat, strip_ansi(bytes(buf)))
+        if m:
+            return m
+        left = deadline - time.monotonic()
+        expect(left > 0, "het gio cho %r: %r" % (pat, strip_ansi(bytes(buf))))
+        if select.select([p.stdout], [], [], left)[0]:
+            chunk = os.read(p.stdout.fileno(), 65536)
+            expect(chunk, "client dong stdout, cho %r: %r" % (pat, bytes(buf)))
+            buf += chunk
+
+
+def bot_wait(bot, prefix):
+    for _ in range(100):
+        line = bot.line(5.0)
+        expect(line is not None, "bot het gio cho %r" % prefix)
+        if line.startswith(prefix):
+            return line
+    raise AssertionError("bot khong thay %r" % prefix)
+
+
+def test_client_game_view(srv):
+    """4 bot + client that: sau START, /status co pha + vai; dong nhac 5 s tu in
+    ra (poll timeout cua client) khi khong co du lieu nao toi."""
+    names = ["gv_a", "gv_b", "gv_c", "gv_d"]
+    bots = []
+    p = subprocess.Popen(client_cmd() + ["127.0.0.1", str(srv.port)],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT)
+    buf = bytearray()
+
+    def type_in(text):
+        p.stdin.write(text.encode() + b"\n")
+        p.stdin.flush()
+
+    try:
+        for name in names:
+            b = Bot(srv.port)
+            bots.append(b)
+            b.send_raw(("REGISTER|%s|secret1\nLOGIN|%s|secret1\n" % (name, name)).encode())
+            bot_wait(b, "OK|LOGIN|")
+        owner = bots[0]
+        owner.send_raw(b"ROOM_CREATE|gv\n")
+        rid = bot_wait(owner, "OK|ROOM_CREATE|").split("|")[2]
+        for name, b in zip(names[1:] + ["gv_cli"], bots[1:] + [None]):
+            if b is None:
+                type_in("/register gv_cli secret1\n/login gv_cli secret1\n/join %s" % rid)
+            else:
+                b.send_raw(("JOIN_REQ|%s\n" % rid).encode())
+            bot_wait(owner, "EVT|JOIN_REQ|%s" % name)
+            owner.send_raw(("JOIN_ACCEPT|%s\n" % name).encode())
+            bot_wait(owner, "OK|JOIN_ACCEPT|")
+        owner.send_raw(b"START\n")
+        role = read_until(p, buf, r"EVT\|ROLE\|([A-Z]+)\|", 5).group(1)
+        read_until(p, buf, r"EVT\|PHASE\|ROLE_REVEAL\|", 5)
+        type_in("/status")
+        read_until(p, buf, r"Pha ROLE_REVEAL .*Vai: %s\b.*Song: .*gv_cli" % role, 5)
+        read_until(p, buf, r"Con 5 giay", 9)
+        type_in("/exit")
+        expect(p.wait(timeout=5 * SLOW) == 0, "client exit %r" % p.returncode)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        p.stdin.close()
+        p.stdout.close()
+        for b in bots:
+            b.close()
+
+
 def test_server_exit_code(srv):
     rc = srv.stop()
     expect(rc == 0, "ma thoat server = %r" % rc)
@@ -423,6 +497,7 @@ TESTS = [
     test_client_account_smoke,
     test_client_room_smoke,
     test_client_game_cmds_smoke,
+    test_client_game_view,
     test_client_stdin_pipe_no_busy_loop,
     test_client_server_closes_after_quit,
     test_client_server_closes_after_eof,

@@ -14,7 +14,9 @@
 
 #include "../common/config.h"
 #include "../common/protocol.h"
+#include "../common/util.h"
 #include "commands.h"
+#include "game_view.h"
 #include "online.h"
 #include "ui.h"
 
@@ -27,6 +29,7 @@ typedef struct {
     LineBuf from_sock;
     LineBuf from_stdin;
     OnlineAcc online;       /* gom OK|ONLINE nhieu dong */
+    GameView view;          /* pha, vai, song/chet cua van */
 } Client;
 
 static int connect_to(const char *host, const char *port)
@@ -76,7 +79,13 @@ static int on_stdin_line(void *ctx, char *line, int too_long)
         return 0;
     }
     char out[MAX_LINE + 2];
-    ClAction act = cmd_translate(line, out, sizeof out - 1);
+    ClAction act = cmd_translate(line, gv_phase(&c->view), out, sizeof out - 1);
+    if (act == CL_STATUS) {
+        char st[1024];
+        gv_status(&c->view, util_now_ms(), st, sizeof st);
+        ui_info("%s", st);
+        return 0;
+    }
     if (act == CL_QUIT) {
         c->quitting = 1;
         return 1;                       /* bo qua phan con lai cua stdin */
@@ -103,6 +112,7 @@ static int on_sock_line(void *ctx, char *line, int too_long)
     }
     char msg[ONLINE_MAX_NAMES * 24 + 64];
     int done = 0;
+    gv_feed(&c->view, line, util_now_ms());
     if (online_feed(&c->online, line, msg, sizeof msg, &done)) {
         if (done) ui_info("%s", msg);       /* ONLINE: chi in dong tong hop */
     } else {
@@ -186,6 +196,15 @@ static void drain_before_quit(Client *c)
     }
 }
 
+/* In nhac dem nguoc neu toi moc; tra timeout cho poll. */
+static int countdown(Client *c)
+{
+    char msg[128];
+    long long now = util_now_ms();
+    if (gv_tick(&c->view, now, msg, sizeof msg)) ui_info("%s", msg);
+    return gv_poll_timeout(&c->view, now);
+}
+
 /* Vong chinh. Tra ma thoat cua chuong trinh. */
 static int run(Client *c)
 {
@@ -195,7 +214,7 @@ static int run(Client *c)
             { .fd = STDIN_FILENO, .events = POLLIN },
             { .fd = c->sock,      .events = POLLIN },
         };
-        if (poll(p, 2, -1) < 0) {
+        if (poll(p, 2, countdown(c)) < 0) {
             if (errno == EINTR) continue;
             ui_info("poll loi: %s", strerror(errno));
             return 1;
@@ -234,6 +253,7 @@ int main(int argc, char **argv)
     lb_init(&c.from_sock);
     lb_init(&c.from_stdin);
     online_init(&c.online);
+    gv_init(&c.view);
     c.sock = connect_to(host, port);
     if (c.sock < 0) return 1;
 

@@ -6,7 +6,9 @@
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "../client/commands.h"
+#include "../client/game_view.h"
 #include "../client/online.h"
+#include "../client/ui.h"
 #include "../common/util.h"
 
 static int g_checks, g_fails;
@@ -256,25 +258,25 @@ static void test_find_cmd(void)
 static void test_cmd_translate(void)
 {
     char out[MAX_LINE + 1];
-    CHECK(cmd_translate("/ping", out, sizeof out) == CL_SEND && strcmp(out, "PING") == 0);
-    CHECK(cmd_translate("/exit", out, sizeof out) == CL_QUIT);
-    CHECK(cmd_translate("/raw X|Y", out, sizeof out) == CL_SEND && strcmp(out, "X|Y") == 0);
-    CHECK(cmd_translate("/help", out, sizeof out) == CL_NONE);
-    CHECK(cmd_translate("/abc", out, sizeof out) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("xin chao", out, sizeof out) == CL_SEND
+    CHECK(cmd_translate("/ping", "", out, sizeof out) == CL_SEND && strcmp(out, "PING") == 0);
+    CHECK(cmd_translate("/exit", "", out, sizeof out) == CL_QUIT);
+    CHECK(cmd_translate("/raw X|Y", "", out, sizeof out) == CL_SEND && strcmp(out, "X|Y") == 0);
+    CHECK(cmd_translate("/help", "", out, sizeof out) == CL_NONE);
+    CHECK(cmd_translate("/abc", "", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("xin chao", "", out, sizeof out) == CL_SEND
           && strcmp(out, "CHAT|xin chao") == 0);
-    CHECK(cmd_translate("", out, sizeof out) == CL_NONE);
+    CHECK(cmd_translate("", "", out, sizeof out) == CL_NONE);
     /* bien: /raw rong, ten lenh co tien to giong, out qua nho */
-    CHECK(cmd_translate("/raw", out, sizeof out) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/raw ", out, sizeof out) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/pingx", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/raw", "", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/raw ", "", out, sizeof out) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/pingx", "", out, sizeof out) == CL_LOCAL_ERR);
     char small[4];
-    CHECK(cmd_translate("xin chao", small, sizeof small) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("xin chao", "", small, sizeof small) == CL_LOCAL_ERR);
 }
 
 static int tr(const char *in, char *out, size_t sz, const char *want)
 {
-    return cmd_translate(in, out, sz) == CL_SEND && strcmp(out, want) == 0;
+    return cmd_translate(in, "", out, sz) == CL_SEND && strcmp(out, want) == 0;
 }
 
 static void test_cmd_translate_account(void)
@@ -290,17 +292,17 @@ static void test_cmd_translate_account(void)
     CHECK(tr("/top", out, n, "LEADERBOARD"));
     CHECK(tr("/online", out, n, "ONLINE"));
     CHECK(tr("/login   bob    secret1  ", out, n, "LOGIN|bob|secret1"));
-    CHECK(cmd_translate("/login bob", out, n) == CL_LOCAL_ERR
+    CHECK(cmd_translate("/login bob", "", out, n) == CL_LOCAL_ERR
           && strncmp(out, "Dung: /login", 12) == 0);
-    CHECK(cmd_translate("/login bob a b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/login bo|b secret1", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/register bob", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/chpass a", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/profile a b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/profile a|b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/top x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/logout x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/online x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/login bob a b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/login bo|b secret1", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/register bob", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/chpass a", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/profile a b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/profile a|b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/top x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/logout x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/online x", "", out, n) == CL_LOCAL_ERR);
 }
 
 static void test_cmd_translate_room(void)
@@ -322,16 +324,16 @@ static void test_cmd_translate_room(void)
     CHECK(tr("/decline 2", out, n, "INVITE_REJECT|2"));
     CHECK(tr("/kick bob", out, n, "KICK|bob"));
     CHECK(tr("/role witch off", out, n, "ROLESET|witch|off"));
-    CHECK(cmd_translate("/create", out, n) == CL_LOCAL_ERR
+    CHECK(cmd_translate("/create", "", out, n) == CL_LOCAL_ERR
           && strncmp(out, "Dung: /create", 13) == 0);
-    CHECK(cmd_translate("/create   ", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/create a|b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/join", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/join 1 2", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/role witch", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/role witch on x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/rooms x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/kick", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/create   ", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/create a|b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/join", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/join 1 2", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/role witch", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/role witch on x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/rooms x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/kick", "", out, n) == CL_LOCAL_ERR);
 }
 
 /* Ten lenh client gui phai khop protocol.h (loi bai dau gia: lech ten/so truong). */
@@ -349,7 +351,7 @@ static void test_client_matches_protocol(void)
             size_t len = (size_t)snprintf(in, sizeof in, "/%s", slash[s]);
             for (int k = 0; k < na; k++)
                 len += (size_t)snprintf(in + len, sizeof in - len, " a%d", k);
-            if (cmd_translate(in, out, sizeof out) != CL_SEND) continue;
+            if (cmd_translate(in, "", out, sizeof out) != CL_SEND) continue;
             char *f[PROTO_MAX_FIELDS];
             int nf = proto_split(out, f, PROTO_MAX_FIELDS);
             int id = proto_find_cmd(f[0]);
@@ -360,7 +362,7 @@ static void test_client_matches_protocol(void)
             seen[id] = 1;
         }
     }
-    CHECK(cmd_translate("xin chao", out, sizeof out) == CL_SEND);
+    CHECK(cmd_translate("xin chao", "", out, sizeof out) == CL_SEND);
     if (proto_find_cmd("CHAT") >= 0) seen[proto_find_cmd("CHAT")] = 1;
     for (int i = 0; i < CMD__COUNT; i++) CHECK(seen[i]);
 
@@ -421,13 +423,13 @@ static void test_cmd_translate_game(void)
     CHECK(tr("/spare", out, n, "FINAL|SPARE"));
     CHECK(tr("/shoot bob", out, n, "SHOOT|bob"));
     CHECK(tr("/quit", out, n, "QUIT_GAME"));
-    CHECK(cmd_translate("/exit", out, n) == CL_QUIT);
-    CHECK(cmd_translate("/start x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/hang x", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/bite", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/shoot a b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/see a|b", out, n) == CL_LOCAL_ERR);
-    CHECK(cmd_translate("/help", out, n) == CL_NONE && strstr(out, "Trong van") != NULL
+    CHECK(cmd_translate("/exit", "", out, n) == CL_QUIT);
+    CHECK(cmd_translate("/start x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/hang x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/bite", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/shoot a b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/see a|b", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/help", "", out, n) == CL_NONE && strstr(out, "Trong van") != NULL
           && strstr(out, "/exit") != NULL);
 }
 
@@ -459,21 +461,21 @@ static void test_cmd_translate_max_line(void)
     /* /raw <MAX_LINE byte> -> dung MAX_LINE */
     a = repeat_char('A', MAX_LINE);
     snprintf(in, sizeof in, "/raw %s", a);
-    CHECK(cmd_translate(in, big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
+    CHECK(cmd_translate(in, "", big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
     free(a);
 
     /* /raw <MAX_LINE+1 byte> -> loi, out khong chua dong bi cat */
     a = repeat_char('A', MAX_LINE + 1);
     snprintf(in, sizeof in, "/raw %s", a);
-    CHECK(cmd_translate(in, big, sizeof big) == CL_LOCAL_ERR && big[0] != 'A');
+    CHECK(cmd_translate(in, "", big, sizeof big) == CL_LOCAL_ERR && big[0] != 'A');
     free(a);
 
     /* CHAT|<MAX_LINE-5> = MAX_LINE -> gui; them 1 byte -> loi */
     a = repeat_char('b', MAX_LINE - 5);
-    CHECK(cmd_translate(a, big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
+    CHECK(cmd_translate(a, "", big, sizeof big) == CL_SEND && strlen(big) == MAX_LINE);
     free(a);
     a = repeat_char('b', MAX_LINE - 4);
-    CHECK(cmd_translate(a, big, sizeof big) == CL_LOCAL_ERR
+    CHECK(cmd_translate(a, "", big, sizeof big) == CL_LOCAL_ERR
           && strncmp(big, "CHAT|", 5) != 0);
     free(a);
 }
@@ -514,6 +516,110 @@ static void test_roles(void)
     }
 }
 
+/* ---- client/game_view.c ---- */
+static void test_gv_feed(void)
+{
+    GameView v;
+    char out[1024];
+    gv_init(&v);
+    CHECK(strcmp(gv_phase(&v), "") == 0);
+    gv_feed(&v, "EVT|GAME_START|7|5|ann,bob,cid,dan,eve", 1000);
+    gv_feed(&v, "EVT|ROLE|SEER|-", 1000);
+    gv_feed(&v, "EVT|PHASE|NIGHT|1|30", 1000);
+    CHECK(strcmp(gv_phase(&v), "NIGHT") == 0);
+    CHECK(gv_status(&v, 11000, out, sizeof out) == 1);
+    CHECK(strstr(out, "NIGHT") && strstr(out, "20") && strstr(out, "SEER"));
+    CHECK(strstr(out, "Song: ann, bob, cid, dan, eve") != NULL);
+    CHECK(strstr(out, "Chet: -") != NULL);
+    /* chat gia dang su kien khong doi trang thai */
+    gv_feed(&v, "EVT|CHAT|PUBLIC|bob|EVT|PHASE|WITCH|1|30", 2000);
+    CHECK(strcmp(gv_phase(&v), "NIGHT") == 0);
+    gv_feed(&v, "EVT|DEATH|bob|WOLF|NIGHT", 12000);
+    gv_status(&v, 12000, out, sizeof out);
+    CHECK(strstr(out, "Song: ann, cid, dan, eve") && strstr(out, "Chet: bob"));
+    gv_feed(&v, "EVT|GAME_END|VILLAGE", 13000);
+    CHECK(strcmp(gv_phase(&v), "") == 0);
+    CHECK(gv_status(&v, 13000, out, sizeof out) == 0 && out[0] != '\0');
+    CHECK(gv_poll_timeout(&v, 13000) == -1);
+
+    /* dong doi Soi; qua han thi con 0 s; pha ENDED = khong con pha */
+    gv_feed(&v, "EVT|GAME_START|8|5|ann,bob,cid,dan,eve", 0);
+    gv_feed(&v, "EVT|ROLE|WOLF|ann,bob", 0);
+    gv_feed(&v, "EVT|PHASE|DISCUSS|2|30", 0);
+    gv_status(&v, 99000, out, sizeof out);
+    CHECK(strstr(out, "con 0 s") && strstr(out, "ann,bob") && strstr(out, "Chet: -"));
+    gv_feed(&v, "EVT|PHASE|ENDED|2|0", 0);
+    CHECK(strcmp(gv_phase(&v), "") == 0);
+
+    /* roi van / roi phong / dang xuat -> quen van */
+    static const char *const bye[] = { "OK|QUIT_GAME", "OK|ROOM_LEAVE", "OK|LOGOUT" };
+    for (int i = 0; i < 3; i++) {
+        gv_feed(&v, "EVT|PHASE|NIGHT|1|60", 0);
+        gv_feed(&v, bye[i], 0);
+        CHECK(strcmp(gv_phase(&v), "") == 0 && gv_poll_timeout(&v, 0) == -1);
+    }
+    /* dong thieu truong khong lam hong */
+    gv_feed(&v, "EVT|PHASE|NIGHT", 0);
+    gv_feed(&v, "EVT|DEATH", 0);
+    CHECK(strcmp(gv_phase(&v), "") == 0);
+}
+
+static void test_gv_tick(void)
+{
+    GameView v;
+    char out[128];
+    gv_init(&v);
+    CHECK(gv_poll_timeout(&v, 0) == -1 && gv_tick(&v, 0, out, sizeof out) == 0);
+    gv_feed(&v, "EVT|PHASE|NOMINATE|1|31", 0);
+    CHECK(gv_poll_timeout(&v, 0) == 1000);
+    CHECK(gv_tick(&v, 500, out, sizeof out) == 0);
+    CHECK(gv_tick(&v, 1500, out, sizeof out) == 1 && strstr(out, "30") != NULL);
+    CHECK(gv_tick(&v, 1500, out, sizeof out) == 0);
+    CHECK(gv_tick(&v, 21500, out, sizeof out) == 1 && strstr(out, "10") != NULL);
+    CHECK(gv_tick(&v, 26500, out, sizeof out) == 1 && strstr(out, "5") != NULL);
+    CHECK(gv_poll_timeout(&v, 26500) == -1);
+
+    /* moc >= do dai pha khong nhac; tre qua nhieu moc chi nhac 1 lan */
+    gv_feed(&v, "EVT|PHASE|DEFENSE|1|30", 0);
+    CHECK(gv_tick(&v, 0, out, sizeof out) == 0 && gv_poll_timeout(&v, 0) == 20000);
+    CHECK(gv_tick(&v, 26000, out, sizeof out) == 1 && strstr(out, "5") != NULL);
+    CHECK(gv_tick(&v, 26000, out, sizeof out) == 0);
+    /* het han -> khong nhac */
+    gv_feed(&v, "EVT|PHASE|DISCUSS|1|120", 0);
+    CHECK(gv_tick(&v, 500000, out, sizeof out) == 0 && gv_poll_timeout(&v, 500000) == -1);
+}
+
+static void test_vote_by_phase(void)
+{
+    char out[MAX_LINE + 1];
+    size_t n = sizeof out;
+    CHECK(cmd_translate("/vote bob", "NIGHT", out, n) == CL_SEND
+          && strcmp(out, "WOLF_VOTE|bob") == 0);
+    CHECK(cmd_translate("/vote bob", "NOMINATE", out, n) == CL_SEND
+          && strcmp(out, "NOMINATE|bob") == 0);
+    CHECK(cmd_translate("/vote bob", "", out, n) == CL_SEND && strcmp(out, "NOMINATE|bob") == 0);
+    CHECK(cmd_translate("/skip", "WITCH", out, n) == CL_SEND && strcmp(out, "WITCH_SKIP") == 0);
+    CHECK(cmd_translate("/skip", "NOMINATE", out, n) == CL_SEND
+          && strcmp(out, "NOMINATE_SKIP") == 0);
+    CHECK(cmd_translate("/skip", "", out, n) == CL_SEND && strcmp(out, "NOMINATE_SKIP") == 0);
+    CHECK(cmd_translate("/status", "NIGHT", out, n) == CL_STATUS && out[0] == '\0');
+    CHECK(cmd_translate("/status x", "", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/vote", "NIGHT", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/skip x", "WITCH", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/help", "", out, n) == CL_NONE && strstr(out, "/vote")
+          && strstr(out, "/skip") && strstr(out, "/status"));
+}
+
+static void test_ui_colors(void)
+{
+    CHECK(strcmp(ui_color_of("EVT|CHAT|PUBLIC|ann|hi"), "") == 0);
+    CHECK(strcmp(ui_color_of("EVT|CHAT|WOLF|ann|hi"), "\x1b[31m") == 0);
+    CHECK(strcmp(ui_color_of("EVT|CHAT|DEAD|ann|hi"), "\x1b[90m") == 0);
+    CHECK(strcmp(ui_color_of("EVT|CHAT|ROOM|ann|hi"), "\x1b[36m") == 0);
+    CHECK(strcmp(ui_color_of("EVT|PHASE|NIGHT|1|60"), "\x1b[33m") == 0);
+    CHECK(strcmp(ui_color_of("OK|CHAT"), "\x1b[32m") == 0);
+}
+
 int main(void)
 {
     test_time_scale();
@@ -543,6 +649,10 @@ int main(void)
     test_client_matches_protocol();
     test_roles();
     test_cmd_translate_max_line();
+    test_gv_feed();
+    test_gv_tick();
+    test_vote_by_phase();
+    test_ui_colors();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;
