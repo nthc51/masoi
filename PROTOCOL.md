@@ -2,14 +2,14 @@
 
 > **Nguồn chuẩn là `common/protocol.h`.** Mọi tên lệnh, mã lỗi và chuỗi phản hồi được khai báo một lần ở đó; server và client cùng dùng file này. Tài liệu này mô tả đúng nội dung file đó. Khi thêm hoặc đổi lệnh, sửa `common/protocol.h` trước, rồi cập nhật tài liệu này.
 
-Trạng thái: **Bước 4** — thêm tên vai/pha (mục 4.5), chưa có lệnh trong ván. Có `PING`, các lệnh tài khoản/phiên (`REGISTER`, `LOGIN`, `LOGOUT`, `CHPASS`, `PROFILE`, `LEADERBOARD`, `ONLINE`) và các lệnh phòng chơi (`ROOM_CREATE`, `ROOM_LIST`, `ROOM_INFO`, `ROOM_LEAVE`, `JOIN_REQ`, `JOIN_CANCEL`, `JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `KICK`, `ROLESET`). **Lệnh `START` chưa có** (Bước 5), nên phòng chưa vào được trạng thái `PLAYING`. Các bước sau sẽ thêm lệnh vào đây.
+Trạng thái: **Bước 5** — chơi được trọn một ván. Có `PING`, các lệnh tài khoản/phiên (mục 4.1, 4.2), các lệnh phòng (mục 4.4) và các lệnh trong ván: `START`, `CHAT`, hành động đêm/ngày, `QUIT_GAME` (mục 4.6). Chưa có: log ván + gửi file (Bước 6), giữ chỗ khi mất kết nối + `RESYNC` (Bước 7).
 
 ## 1. Khung thông điệp
 
 - Kết nối TCP, cổng mặc định `5500` (`./bin/server [port]`).
 - Mỗi thông điệp là **một dòng** kết thúc bằng `\n`. Server chấp nhận cả `\r\n`; ký tự `\r` ở cuối dòng bị bỏ.
 - **Dòng rỗng** (kể cả dòng chỉ có `\r`) bị bỏ qua, không có phản hồi.
-- Các trường ngăn cách bởi `|`. Một lệnh có tối đa `PROTO_MAX_FIELDS` = 8 trường, tính cả tên lệnh. **Trường cuối lấy hết phần còn lại của dòng**, nên có thể chứa `|` (dùng cho các lệnh chat ở bước sau).
+- Các trường ngăn cách bởi `|`. Một lệnh có tối đa `PROTO_MAX_FIELDS` = 8 trường, tính cả tên lệnh. **Trường cuối lấy hết phần còn lại của dòng**, nên có thể chứa `|` (chỉ với lệnh có `tail`=1: `ROOM_CREATE`, `CHAT`).
 - Tên lệnh **phân biệt hoa thường**: `PING` hợp lệ, `ping` thì không.
 - Độ dài tối đa của một dòng là `MAX_LINE` = **2048 byte**, không tính `\n` nhưng có tính `\r`.
   - Dòng dài hơn → server trả **đúng một** `ERR|-|LINE_TOO_LONG|...` rồi bỏ cả dòng đó, kể cả khi dòng đến trong nhiều gói TCP. **Server không ngắt kết nối.**
@@ -22,7 +22,7 @@ Trạng thái: **Bước 4** — thêm tên vai/pha (mục 4.5), chưa có lện
 |---|---|
 | `OK\|<CMD>\|...` | Lệnh `<CMD>` thành công, sau đó là các trường kết quả |
 | `ERR\|<CMD>\|<mã>\|<thông báo>` | Lệnh `<CMD>` bị từ chối. `<mã>` là chuỗi chữ hoa (mục 3). `<thông báo>` là câu cho người đọc, có thể đổi giữa các phiên bản, client không nên dựa vào nó |
-| `EVT\|<LOẠI>\|...` | Sự kiện server tự đẩy (hiện có `KICKED`, mục 4.3) |
+| `EVT\|<LOẠI>\|...` | Sự kiện server tự đẩy (mục 4.3, 4.4, 4.6) |
 
 Khi server không xác định được lệnh (tên lệnh lạ, dòng quá dài, server đầy), trường `<CMD>` là **`-`** (`PROTO_NO_CMD`).
 
@@ -43,9 +43,9 @@ Khi server không xác định được lệnh (tên lệnh lạ, dòng quá dà
 | `ALREADY_LOGGED_IN` (`E_ALREADY_LOGGED_IN`) | Kết nối này đã đăng nhập, cần `LOGOUT` trước | `LOGIN` |
 | `WRONG_PASSWORD` (`E_WRONG_PASSWORD`) | Mật khẩu cũ không đúng | `CHPASS` |
 | `NO_SUCH_USER` (`E_NO_SUCH_USER`) | Không có tài khoản được hỏi | `PROFILE` |
-| `INTERNAL` (`E_INTERNAL`) | Lỗi nội bộ, ví dụ không ghi được `data/accounts.txt` hoặc hết chỗ cấp phòng/yêu cầu | `REGISTER`, `CHPASS`, lệnh phòng |
+| `INTERNAL` (`E_INTERNAL`) | Lỗi nội bộ, ví dụ không ghi được `data/accounts.txt`, hết chỗ cấp phòng/yêu cầu, hoặc không khởi tạo được ván | `REGISTER`, `CHPASS`, lệnh phòng, `START` |
 
-Mã lỗi của phòng (Bước 3) nằm ở mục 4.4.
+Mã lỗi của phòng nằm ở mục 4.4, mã lỗi trong ván ở mục 4.6.
 
 **Thứ tự kiểm tra của server:** tên lệnh lạ → `UNKNOWN_CMD` (`<CMD>` = `-`); số tham số sai → `BAD_FIELDS`; cần đăng nhập mà chưa → `AUTH_REQUIRED`; sau đó mới đến kiểm tra riêng của từng lệnh.
 
@@ -87,8 +87,22 @@ Bảng lệnh là X-macro `PROTO_COMMANDS` trong `common/protocol.h`, dạng `X(
 | `INVITE_REJECT` | 1 (`roomId`) | có |
 | `KICK` | 1 (`u`) | có |
 | `ROLESET` | 2 (`role`, `on/off`) | có |
+| `START` | 0 | có |
+| `CHAT` | 1 (`text`, **tail**) | có |
+| `WOLF_VOTE` | 1 (`u`) | có |
+| `WOLFSEER` | 1 (`u`) | có |
+| `SEE` | 1 (`u`) | có |
+| `GUARD` | 1 (`u`) | có |
+| `WITCH_SAVE` | 0 | có |
+| `WITCH_POISON` | 1 (`u`) | có |
+| `WITCH_SKIP` | 0 | có |
+| `NOMINATE` | 1 (`u`) | có |
+| `NOMINATE_SKIP` | 0 | có |
+| `FINAL` | 1 (`HANG/SPARE`) | có |
+| `SHOOT` | 1 (`u`) | có |
+| `QUIT_GAME` | 0 | có |
 
-**Cột `tail`:** chỉ `ROOM_CREATE` có `tail`=1: tham số cuối lấy hết phần còn lại của dòng, kể cả `|`. Vì vậy `ROOM_CREATE|a|b` có tên là `a|b` và bị từ chối với `BAD_ROOM_NAME` (không phải `BAD_FIELDS`). Với mọi lệnh khác, thừa tham số → `BAD_FIELDS`.
+**Cột `tail`:** chỉ `ROOM_CREATE` và `CHAT` có `tail`=1: tham số cuối lấy hết phần còn lại của dòng, kể cả `|`. Vì vậy `ROOM_CREATE|a|b` có tên là `a|b` và bị từ chối với `BAD_ROOM_NAME` (không phải `BAD_FIELDS`), còn `CHAT|a|b` gửi nội dung `a|b`. Với mọi lệnh khác, thừa tham số → `BAD_FIELDS`.
 
 Mọi lệnh khác ngoài `PING`, `REGISTER`, `LOGIN` đều cần đăng nhập; chưa đăng nhập thì nhận `ERR|<CMD>|AUTH_REQUIRED|...` và server ghi log `ACCESS_DENIED`. Danh tính luôn lấy từ phiên của kết nối, không bao giờ tin tên do client gửi.
 
@@ -161,8 +175,8 @@ OK|ONLINE|<i>/<n>|<tên1>,<tên2>,...
 
 - Mỗi tài khoản chỉ có **một** phiên. Đăng nhập ở nơi khác thì phiên cũ nhận `EVT|KICKED|...` rồi bị đóng; phiên mới đăng nhập bình thường.
 - Gửi `KICKED` là **cố gắng hết sức**: nếu client cũ không đọc (tồn đọng nhiều dữ liệu chưa đọc hoặc chạm giới hạn 256 KB hàng đợi) thì có thể bị ngắt mà không thấy sự kiện này.
-- Mất kết nối = đăng xuất. Giữ chỗ **giữa ván** và `RESYNC` là việc của Bước 7.
-- **Phiên và phòng `WAITING`:** khi kết nối mất hoặc `LOGOUT`, người đó **rời phòng** (cả phòng nhận `EVT|ROOM_LEAVE|u|DISCONNECTED`), yêu cầu xin vào của họ và các lời mời gửi cho họ bị huỷ (không báo cho chính họ). Riêng **đăng nhập nơi khác** (kick phiên cũ) thì **giữ nguyên** chỗ trong phòng, quyền chủ phòng, yêu cầu và lời mời; phiên mới nhận thêm, sau `OK|LOGIN`: `EVT|ROOM_INFO` (nếu đang ở phòng), rồi `EVT|JOIN_REQ|u` cho từng yêu cầu đang chờ (nếu là chủ phòng), rồi `EVT|INVITED` cho từng lời mời đang chờ.
+- Mất kết nối = đăng xuất. Nếu đang trong ván thì người đó **rời ván ngay** (mục 4.6.5). Giữ chỗ `T_RECONNECT` và `RESYNC` là việc của Bước 7.
+- **Phiên và phòng:** khi kết nối mất hoặc `LOGOUT`, người đó rời ván (nếu đang chơi) rồi **rời phòng** (cả phòng nhận `EVT|ROOM_LEAVE|u|DISCONNECTED`), yêu cầu xin vào của họ và các lời mời gửi cho họ bị huỷ (không báo cho chính họ). Riêng **đăng nhập nơi khác** (kick phiên cũ) thì **giữ nguyên** chỗ trong phòng và trong ván, quyền chủ phòng, yêu cầu và lời mời; phiên mới nhận thêm, sau `OK|LOGIN`: `EVT|ROOM_INFO` (nếu đang ở phòng), rồi `EVT|JOIN_REQ|u` cho từng yêu cầu đang chờ (nếu là chủ phòng), rồi `EVT|INVITED` cho từng lời mời đang chờ. Giữa ván: xem mục 4.6.6.
 
 ### 4.3 Sự kiện
 
@@ -170,17 +184,17 @@ OK|ONLINE|<i>/<n>|<tên1>,<tên2>,...
 |---|---|
 | `EVT\|KICKED\|<thông báo>` (`EV_KICKED`) | Gửi cho phiên cũ khi tài khoản đăng nhập nơi khác; ngay sau đó kết nối bị đóng |
 
-Sự kiện phòng ở mục 4.4.
+Sự kiện phòng ở mục 4.4, sự kiện ván ở mục 4.6.
 
 ### 4.4 Phòng chơi
 
 **Quy tắc chung**
-- Phòng có trạng thái `WAITING` hoặc `PLAYING`. Ở Bước 3 chưa có `START` nên `PLAYING` chưa đạt tới được; các kiểm tra `ROOM_PLAYING` đã có sẵn cho Bước 5.
+- Phòng có trạng thái `WAITING` hoặc `PLAYING`. `START` chuyển sang `PLAYING`; ván kết thúc thì về `WAITING`. Khi `PLAYING`, `JOIN_REQ`, `JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `KICK`, `ROLESET`, `START` bị từ chối với `ROOM_PLAYING`.
 - Mỗi user ở tối đa 1 phòng (một hàm duy nhất kiểm tra), có tối đa 1 yêu cầu xin vào đang chờ. Tối đa `MAX_PLAYERS` = 12 người/phòng. Phòng đầu tiên có id 1; id tăng dần và **không bao giờ dùng lại**.
 - **Tên phòng:** bỏ dấu cách hai đầu, rồi phải dài 1–32 byte (`ROOM_NAME_MAX`), không có `|`, không có byte điều khiển (< 0x20 hoặc 0x7F). UTF-8 được chấp nhận; tên **không cần duy nhất**. Sai → `BAD_ROOM_NAME`.
 - **Tên vai** (`ROLESET`, không phân biệt hoa thường): `WOLFSEER`, `SEER`, `GUARD`, `WITCH`, `HUNTER`, `ELDER`, `IDIOT` (tức Sói tiên tri, Tiên tri, Bảo vệ, Phù thủy, Thợ săn, Già làng, Kẻ ngốc). Ma sói và Dân làng luôn có. Mặc định **bật hết** các vai đặc biệt. Giá trị `on`/`off` không phân biệt hoa thường; server trả và phát `ON`/`OFF`.
 - **Id phòng** (`JOIN_REQ`, `INVITE_ACCEPT`, `INVITE_REJECT`) phải là số nguyên thập phân dương thuần (không dấu, không khoảng trắng, không chữ). Sai dạng → `NO_SUCH_ROOM` (`JOIN_REQ`) hoặc `NO_INVITE` (`INVITE_ACCEPT`/`INVITE_REJECT`).
-- **Hết hạn:** yêu cầu xin vào và lời mời hết hạn sau `T_INVITE_EXPIRE` = 60 s × `WW_TIME_SCALE`. Server quét hạn trong vòng `poll` (timeout của `poll` = hạn gần nhất). (Hết hạn khi ván bắt đầu: Bước 5.)
+- **Hết hạn:** yêu cầu xin vào và lời mời hết hạn sau `T_INVITE_EXPIRE` = 60 s × `WW_TIME_SCALE`. Server quét hạn trong vòng `poll` (timeout của `poll` = hạn gần nhất). Khi ván bắt đầu, mọi yêu cầu và lời mời của phòng bị huỷ ngay (mục 4.6.1).
 - **Thứ tự sự kiện và `OK`:** sự kiện phòng được giao ngay trong lúc xử lý lệnh, nên có thể đến **trước** dòng `OK` của chính lệnh đó (ví dụ `EVT|ROOM_INFO` tới trước `OK|JOIN_ACCEPT`). Client **không được** giả định `OK` luôn đến đầu tiên.
 
 **Thứ tự kiểm tra**
@@ -211,7 +225,7 @@ Ghi chú hành vi:
 - `INVITE` chỉ mời được người đang online và chưa ở phòng nào. Người nhận lời mời cũng nhận lại `EVT|INVITED` khi đăng nhập lại nơi khác (mục 4.2).
 - Vào phòng bằng bất kỳ đường nào (tạo, `JOIN_ACCEPT`, `INVITE_ACCEPT`) thì yêu cầu xin vào khác và mọi lời mời còn lại của user đó bị huỷ (xem sự kiện `CANCELLED`).
 - Chủ phòng rời (hoặc mất kết nối) → quyền chủ chuyển cho người vào phòng sớm nhất còn lại; phòng hết người thì bị xoá.
-- Yêu cầu và lời mời **thuộc về phòng**: khi đổi chủ, chủ mới nhận lại `EVT|JOIN_REQ|u` cho mọi yêu cầu đang chờ. Khi phòng bị xoá, người xin vào nhận `JOIN_RESULT|<id>|CANCELLED` và người được mời nhận `INVITE_END|<id>|CANCELLED`.
+- Yêu cầu và lời mời **thuộc về phòng**: khi đổi chủ, chủ mới nhận lại `EVT|JOIN_REQ|u` cho mọi yêu cầu đang chờ. Khi phòng bị xoá hoặc ván bắt đầu, người xin vào nhận `JOIN_RESULT|<id>|CANCELLED` và người được mời nhận `INVITE_END|<id>|CANCELLED` (chủ phòng không nhận gì thêm).
 
 **`ROOM_LIST`** — nhiều dòng, mỗi phòng một dòng, theo id tăng dần:
 
@@ -227,9 +241,9 @@ Không có phòng nào: đúng một dòng `OK|ROOM_LIST|0/0`. Client gom đủ 
 |---|---|---|
 | `EVT\|JOIN_REQ\|<u>` (`EV_JOIN_REQ`) | chủ phòng | `u` xin vào phòng; gửi lại khi đổi chủ hoặc chủ đăng nhập lại nơi khác |
 | `EVT\|JOIN_REQ_END\|<u>\|<lý do>` (`EV_JOIN_REQ_END`) | chủ phòng | yêu cầu của `u` kết thúc không phải do chủ xử lý: `CANCELLED` (u tự huỷ, u vào phòng khác, hoặc u mất kết nối/`LOGOUT`), `EXPIRED` |
-| `EVT\|JOIN_RESULT\|<roomId>\|<lý do>` (`EV_JOIN_RESULT`) | người xin vào | `REJECTED`, `EXPIRED`, `CANCELLED` (phòng bị xoá). Khi được chấp nhận, người xin **không** nhận `JOIN_RESULT` mà nhận `EVT\|ROOM_INFO` |
+| `EVT\|JOIN_RESULT\|<roomId>\|<lý do>` (`EV_JOIN_RESULT`) | người xin vào | `REJECTED`, `EXPIRED`, `CANCELLED` (phòng bị xoá hoặc ván bắt đầu). Khi được chấp nhận, người xin **không** nhận `JOIN_RESULT` mà nhận `EVT\|ROOM_INFO` |
 | `EVT\|INVITED\|<roomId>\|<tên phòng>\|<chủ>` (`EV_INVITED`) | người được mời | có lời mời mới (hoặc gửi lại khi đăng nhập lại) |
-| `EVT\|INVITE_END\|<roomId>\|<lý do>` (`EV_INVITE_END`) | người được mời | lời mời mất hiệu lực: `EXPIRED`, `CANCELLED` (phòng bị xoá, hoặc người đó vào phòng khác) |
+| `EVT\|INVITE_END\|<roomId>\|<lý do>` (`EV_INVITE_END`) | người được mời | lời mời mất hiệu lực: `EXPIRED`, `CANCELLED` (phòng bị xoá, ván bắt đầu, hoặc người đó vào phòng khác) |
 | `EVT\|INVITE_RESULT\|<u>\|<kết quả>` (`EV_INVITE_RESULT`) | chủ phòng | `ACCEPTED`, `REJECTED`, `EXPIRED`, `CANCELLED` |
 | `EVT\|ROOM_INFO\|...` (`EV_ROOM_INFO`) | người mới vào phòng; phiên đăng nhập lại | cùng định dạng với `OK\|ROOM_INFO\|...` |
 | `EVT\|ROOM_JOIN\|<u>` (`EV_ROOM_JOIN`) | các thành viên đã có | `u` vào phòng |
@@ -242,10 +256,151 @@ Giá trị lý do/kết quả (`RS_*`): `LEFT`, `KICKED`, `DISCONNECTED`, `CANCE
 
 ### 4.5 Tên vai và pha
 
-Khai báo một lần trong `common/protocol.h`, dùng từ Bước 5.
+Khai báo một lần trong `common/protocol.h`.
 
 - **Vai** (9): `WOLF`, `VILLAGER`, `WOLFSEER`, `SEER`, `GUARD`, `WITCH`, `HUNTER`, `ELDER`, `IDIOT` (Ma sói, Dân làng, Sói tiên tri, Tiên tri, Bảo vệ, Phù thủy, Thợ săn, Già làng, Kẻ ngốc).
 - **Pha** (10): `ROLE_REVEAL`, `NIGHT`, `WITCH`, `DAY_ANNOUNCE`, `HUNTER`, `DISCUSS`, `NOMINATE`, `DEFENSE`, `FINAL_VOTE`, `ENDED`.
+
+### 4.6 Trong ván
+
+`user` luôn lấy từ phiên của kết nối; tham số client gửi chỉ là **đối tượng** của lệnh. Tên đối tượng không phân biệt hoa thường; server trả tên gốc.
+
+#### 4.6.1 Bắt đầu ván — `START`
+
+Chỉ chủ phòng. Thứ tự kiểm tra:
+
+| # | Kiểm tra | Lỗi |
+|---|---|---|
+| 1 | đang ở phòng | `NOT_IN_ROOM` (ghi `ACCESS_DENIED`) |
+| 2 | là chủ phòng | `NOT_OWNER` (ghi `ACCESS_DENIED`) |
+| 3 | phòng đang `WAITING` | `ROOM_PLAYING` |
+| 4 | có ít nhất `MIN_PLAYERS` = 5 người | `NOT_ENOUGH_PLAYERS` (`E_NOT_ENOUGH_PLAYERS`) |
+| 5 | mọi thành viên đang có phiên | `PLAYER_OFFLINE` (`E_PLAYER_OFFLINE`; hiện không xảy ra vì phòng `WAITING` tự bỏ người mất kết nối) |
+| 6 | chia vai, tạo ván được | `INTERNAL` |
+
+Khi bắt đầu được: mọi yêu cầu xin vào và lời mời của phòng bị huỷ (`JOIN_RESULT|<id>|CANCELLED` cho người xin, `INVITE_END|<id>|CANCELLED` cho người được mời; chủ phòng không nhận gì), rồi mỗi người chơi nhận `EVT|GAME_START`, `EVT|ROLE` (riêng), `EVT|PHASE|ROLE_REVEAL`. Chủ phòng nhận `OK|START` **sau** ba dòng này, nên client không được giả định `OK` đến trước sự kiện.
+
+`game_id` là số tăng dần từ 1, chỉ nằm trong bộ nhớ (bắt đầu lại khi server khởi động lại). Thứ tự tên trong `GAME_START` là thứ tự chỗ ngồi (thứ tự vào phòng).
+
+#### 4.6.2 Lệnh
+
+Mọi lệnh trong bảng đều có thể bị từ chối trước đó ở tầng chung: `BAD_FIELDS`, `AUTH_REQUIRED` (mục 3). Các lỗi dưới đây liệt kê **theo thứ tự kiểm tra**.
+
+| Lệnh | Ai, khi nào | Thành công | Lỗi (theo thứ tự) |
+|---|---|---|---|
+| `WOLF_VOTE\|u` | Sói còn sống (cả Sói tiên tri), `NIGHT`; đổi phiếu được tới hết pha | `OK\|WOLF_VOTE\|<u>`, rồi `EVT\|WOLF_VOTE` cho mọi Sói còn sống | `NOT_IN_GAME`, `BAD_TARGET` (tên không có trong ván), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `BAD_TARGET` (mục tiêu đã chết hoặc là Sói) |
+| `WOLFSEER\|u` | Sói tiên tri, `NIGHT`, 1 lần/đêm | `OK\|WOLFSEER\|<u>\|SEER` hoặc `NOT_SEER` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết hoặc chính mình) |
+| `SEE\|u` | Tiên tri, `NIGHT`, 1 lần/đêm | `OK\|SEE\|<u>\|WOLF` hoặc `NOT_WOLF` | như `WOLFSEER` |
+| `GUARD\|u` | Bảo vệ, `NIGHT`, 1 lần/đêm | `OK\|GUARD\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết, chính mình, hoặc người đã bảo vệ đêm trước) |
+| `WITCH_SAVE` | Phù thủy, `WITCH` | `OK\|WITCH_SAVE\|<người bị cắn>` | `NOT_IN_GAME`, `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED` (đã `WITCH_SKIP`), `NO_POTION`, `NO_BITE` |
+| `WITCH_POISON\|u` | Phù thủy, `WITCH` | `OK\|WITCH_POISON\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `NO_POTION`, `BAD_TARGET` (đã chết hoặc chính mình) |
+| `WITCH_SKIP` | Phù thủy, `WITCH` | `OK\|WITCH_SKIP` | `NOT_IN_GAME`, `DEAD`, `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED` |
+| `NOMINATE\|u` | người còn sống, `NOMINATE`, 1 lần (không đổi) | `OK\|NOMINATE\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `DEAD`, `WRONG_PHASE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết hoặc chính mình) |
+| `NOMINATE_SKIP` | như `NOMINATE` | `OK\|NOMINATE_SKIP` | `NOT_IN_GAME`, `DEAD`, `WRONG_PHASE`, `ALREADY_ACTED` |
+| `FINAL\|HANG/SPARE` | người còn sống trừ người trên giàn, `FINAL_VOTE`, 1 lần; giá trị không phân biệt hoa thường | `OK\|FINAL\|HANG` hoặc `OK\|FINAL\|SPARE` | `NOT_IN_GAME`, `BAD_VALUE`, `DEAD`, `WRONG_PHASE`, `WRONG_ROLE` (là người trên giàn), `ALREADY_ACTED`, `BAD_TARGET` (người trên giàn không còn sống) |
+| `SHOOT\|u` | Thợ săn vừa chết, `HUNTER`, 1 lần | `OK\|SHOOT\|<u>` | `NOT_IN_GAME`, `BAD_TARGET` (tên lạ), `WRONG_PHASE`, `WRONG_ROLE`, `ALREADY_ACTED`, `BAD_TARGET` (đã chết hoặc chính mình) |
+| `CHAT\|text` | xem 4.6.7 | `EVT\|CHAT\|...` rồi `OK\|CHAT` | `NOT_IN_ROOM`, `BAD_VALUE` (rỗng hoặc toàn dấu cách/tab), `WRONG_CHANNEL` |
+| `QUIT_GAME` | người đang trong ván, kể cả đã chết | `OK\|QUIT_GAME` | `NOT_IN_GAME` |
+
+- `NOT_IN_GAME`: người gửi không ở phòng đang chơi, hoặc ván đã sang `ENDED`.
+- **Mọi** lần từ chối lệnh trong ván (mọi lệnh trên, và `CHAT` sai kênh) đều ghi `ACCESS_DENIED <CMD> <mã>`. Riêng `CHAT` bị `NOT_IN_ROOM` hoặc `BAD_VALUE` thì không ghi.
+
+Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHASE` (`E_WRONG_PHASE`), `WRONG_ROLE` (`E_WRONG_ROLE`), `ALREADY_ACTED` (`E_ALREADY_ACTED`), `NO_POTION` (`E_NO_POTION`), `NO_BITE` (`E_NO_BITE`), `WRONG_CHANNEL` (`E_WRONG_CHANNEL`). Dùng lại `BAD_TARGET`, `BAD_VALUE`, `NOT_IN_ROOM`, `INTERNAL`.
+
+#### 4.6.3 Sự kiện
+
+"Người chơi còn trong phòng" = người trong ván (sống và chết) chưa rời ván.
+
+| Sự kiện | Người nhận | Khi nào |
+|---|---|---|
+| `EVT\|GAME_START\|<game_id>\|<n>\|u1,u2,...` (`EV_GAME_START`) | mọi người chơi | bắt đầu ván |
+| `EVT\|ROLE\|<vai>\|<đồng đội Sói u1,u2 hoặc ->` (`EV_ROLE`) | từng người (riêng) | sau `GAME_START`; người không phải Sói luôn là `-` |
+| `EVT\|PHASE\|<pha>\|<ngày>\|<giây>` (`EV_PHASE`) | người chơi còn trong phòng | vào mỗi pha; `ENDED` có giây = 0 |
+| `EVT\|WOLF_VOTE\|<sói>\|<mục tiêu>` (`EV_WOLF_VOTE`) | Sói còn sống | mỗi lần một Sói chọn hoặc đổi phiếu |
+| `EVT\|WITCH_INFO\|<người bị cắn hoặc ->\|<bình cứu 0/1>\|<bình độc 0/1>` (`EV_WITCH_INFO`) | Phù thủy (riêng) | vào pha `WITCH`; báo cả khi người bị cắn đang được bảo vệ |
+| `EVT\|DEATH\|<u>\|<vai>\|<nguyên nhân>` (`EV_DEATH`) | người chơi còn trong phòng | công bố cái chết, lật vai |
+| `EVT\|NOMINATE_RESULT\|<người lên giàn hoặc ->\|v1:t1,v2:-,...` (`EV_NOMINATE_RESULT`) | người chơi còn trong phòng | hết pha `NOMINATE`; `-` sau dấu `:` = bỏ qua; người không bầu không có trong danh sách (danh sách có thể rỗng) |
+| `EVT\|FINAL_RESULT\|<người lên giàn>\|<số TREO>\|<số THA>\|<HANGED/SPARED>\|v1:HANG,v2:SPARE,...` (`EV_FINAL_RESULT`) | người chơi còn trong phòng | hết pha `FINAL_VOTE` |
+| `EVT\|HUNTER_TURN\|<thợ săn>` (`EV_HUNTER_TURN`) | người chơi còn trong phòng | vào pha `HUNTER` |
+| `EVT\|CHAT\|<kênh>\|<người gửi>\|<nội dung>` (`EV_CHAT`) | xem 4.6.7 | mỗi `CHAT` hợp lệ |
+| `EVT\|GAME_END\|<VILLAGE/WOLVES/IDIOT>` (`EV_GAME_END`) | người chơi còn trong phòng | ván kết thúc |
+| `EVT\|GAME_RESULT\|<u>\|<vai>\|<WIN/LOSE>\|<thay đổi>\|<điểm mới>` (`EV_GAME_RESULT`) | người chơi còn trong phòng | ngay sau `GAME_END`, mỗi người trong ván một dòng (kể cả người đã rời) |
+
+**Giá trị**
+
+| Trường | Giá trị (`common/protocol.h`) |
+|---|---|
+| nguyên nhân chết | `NIGHT` (`CAUSE_NIGHT`: chết trong đêm, không nói bị cắn hay bị độc), `HANGED` (`CAUSE_HANGED`), `SHOT` (`CAUSE_SHOT`), `QUIT` (`CAUSE_QUIT`) |
+| kênh chat | `PUBLIC` (`CHAN_PUBLIC`), `WOLF` (`CHAN_WOLF`), `DEAD` (`CHAN_DEAD`), `ROOM` (`CHAN_ROOM`) |
+| bên thắng | `VILLAGE` (`WINNER_VILLAGE`), `WOLVES` (`WINNER_WOLVES`), `IDIOT` (`WINNER_IDIOT`) |
+| kết quả từng người | `WIN` (`RESULT_WIN`), `LOSE` (`RESULT_LOSE`) |
+| kết quả soi | `SEE`: `WOLF` (`SEE_WOLF`), `NOT_WOLF` (`SEE_NOT_WOLF`); `WOLFSEER`: `SEER` (`WSEE_SEER`), `NOT_SEER` (`WSEE_NOT_SEER`) |
+| phiếu cuối / phán quyết | `HANG` (`FINAL_HANG`), `SPARE` (`FINAL_SPARE`); `HANGED` (`VERDICT_HANGED`), `SPARED` (`VERDICT_SPARED`) |
+
+`<thay đổi>` là điểm mới − điểm cũ: `+3`, `-1`, hoặc `0` (đang 0 điểm mà thua). Điểm được ghi vào `data/accounts.txt` ngay khi ván kết thúc; người rời ván luôn là `LOSE`.
+
+**Bí mật vai.** Vai của người khác chỉ xuất hiện trong `EVT|DEATH`, `EVT|GAME_RESULT`, danh sách đồng đội trong `EVT|ROLE` của Sói, và kết quả soi gửi riêng cho người soi. `EVT|WITCH_INFO` và `EVT|WOLF_VOTE` chỉ gửi đúng người.
+
+#### 4.6.4 Pha, hẹn giờ và thứ tự dòng
+
+Thời gian: `ROLE_REVEAL` 10 s, `NIGHT` 60, `WITCH` 20, `DAY_ANNOUNCE` 5, `HUNTER` 20, `DISCUSS` 120, `NOMINATE` 30, `DEFENSE` 30, `FINAL_VOTE` 20, đều × `WW_TIME_SCALE`. `<giây>` trong `EVT|PHASE` là thời lượng đã nhân, làm tròn lên.
+
+Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
+
+| Pha | Kết thúc sớm khi |
+|---|---|
+| `NIGHT` | mọi Sói còn sống chọn cùng một người, và Tiên tri, Sói tiên tri, Bảo vệ còn sống đã hành động |
+| `WITCH` | Phù thủy `WITCH_SKIP`, hoặc đã dùng bình và không còn việc gì làm được |
+| `HUNTER` | Thợ săn đã bắn, không còn Thợ săn chờ bắn (đã rời ván), hoặc không còn ai để bắn |
+| `NOMINATE` | mọi người còn sống đã `NOMINATE` hoặc `NOMINATE_SKIP` |
+| `DEFENSE` | người trên giàn không còn sống (đã rời ván) |
+| `FINAL_VOTE` | mọi người có quyền đã bỏ phiếu, hoặc người trên giàn không còn sống |
+
+`ROLE_REVEAL`, `DAY_ANNOUNCE`, `DISCUSS` luôn chạy hết giờ.
+
+- Pha `WITCH` có mỗi đêm khi Phù thủy còn sống, kể cả khi đã hết bình.
+- Người chết ban đêm được công bố (`DEATH`) trước `PHASE|DAY_ANNOUNCE`; nếu đã đủ điều kiện thắng thì ván kết thúc khi hết `DAY_ANNOUNCE` (có Thợ săn vừa chết thì bắn trước, xét sau).
+- Thợ săn chết trong đêm: `DAY_ANNOUNCE` → `HUNTER` → `DISCUSS`. Thợ săn bị treo: `FINAL_VOTE` → `HUNTER` → `NIGHT`.
+- Nếu người trên giàn đã chết hoặc rời ván khi đang `DEFENSE`, server chuyển **thẳng sang `NIGHT`**: không có `FINAL_VOTE` và không có `FINAL_RESULT`.
+
+**Thứ tự dòng khi một pha kết thúc:**
+
+1. `NOMINATE_RESULT` hoặc `FINAL_RESULT` (nếu vừa hết pha đó)
+2. các `DEATH`
+3. `HUNTER_TURN` (nếu vào `HUNTER`)
+4. `WITCH_INFO` (riêng, nếu vào `WITCH`)
+5. `PHASE` của pha mới
+6. nếu pha mới là `ENDED`: `GAME_END`, các `GAME_RESULT`, rồi `ROOM_INFO` (phòng đã về `WAITING`)
+
+**Thứ tự khi việc rời ván làm ván kết thúc:** `DEATH` (`QUIT`; không có nếu người rời đã chết) → `ROOM_LEAVE` (và `ROOM_OWNER` nếu chủ rời) → `PHASE|ENDED` → `GAME_END` → `GAME_RESULT`… → `ROOM_INFO`. Phần từ `PHASE|ENDED` chạy ở vòng server kế tiếp, sau khi người rời đã ra khỏi phòng. Nếu việc rời ván làm xong sớm một pha, các dòng của lần đổi pha đó (ví dụ `NOMINATE_RESULT`) đến trước `ROOM_LEAVE`.
+
+#### 4.6.5 Rời ván
+
+`QUIT_GAME`, `ROOM_LEAVE`, `LOGOUT` và mất kết nối giữa ván đều là **rời ván**:
+
+- Người đó chết ngay (nếu còn sống): người chơi còn lại nhận `EVT|DEATH|u|<vai>|QUIT`, sau đó server xét thắng thua. Người rời không nhận dòng nào của ván nữa, kể cả `DEATH` của chính mình.
+- Người đó **rời phòng** luôn (`EVT|ROOM_LEAVE|u|LEFT` với `QUIT_GAME`/`ROOM_LEAVE`, `DISCONNECTED` với `LOGOUT`/mất kết nối) và vào phòng khác được ngay. Phản hồi: `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`.
+- Bị tính **thua** khi chấm điểm, kể cả khi đã chết từ trước và phe mình thắng.
+- **Ngoại lệ:** khi ván đã sang `ENDED` (đang chờ gửi phần kết thúc), rời phòng chỉ là rời phòng: không tính là rời ván, điểm chấm theo phe, không ghi `QUIT_GAME`.
+
+#### 4.6.6 Đăng nhập nơi khác giữa ván
+
+Phiên mới **tiếp quản chỗ**: không có `DEATH`, phiên cũ nhận `KICKED`, phiên mới nhận `EVT|ROOM_INFO` rồi các sự kiện tiếp theo và gửi được lệnh trong ván. Server **chưa** gửi lại vai, pha hay kết quả soi cho phiên mới (`RESYNC`, Bước 7).
+
+#### 4.6.7 Chat theo kênh
+
+`EVT|CHAT|<kênh>|<người gửi>|<nội dung>`: nội dung là trường cuối, có thể chứa `|`. Người gửi cũng nhận lại dòng của mình. Nếu cả dòng dài hơn `MAX_LINE` thì nội dung bị cắt ở ranh giới ký tự UTF-8.
+
+| Trạng thái người gửi | Kênh | Người nhận |
+|---|---|---|
+| phòng `WAITING` | `ROOM` | mọi thành viên phòng |
+| đã chết (mọi pha) | `DEAD` | người đã chết còn trong phòng |
+| còn sống, Sói, `ROLE_REVEAL`/`NIGHT`/`WITCH` | `WOLF` | Sói còn sống |
+| còn sống, không phải Sói, `ROLE_REVEAL`/`NIGHT`/`WITCH` | — | `WRONG_CHANNEL` |
+| còn sống, `DEFENSE` | `PUBLIC` cho người trên giàn; người khác `WRONG_CHANNEL` | mọi người chơi còn trong phòng |
+| còn sống, các pha khác | `PUBLIC` | mọi người chơi còn trong phòng |
+
+Người chết vẫn đọc kênh công khai nhưng không đọc kênh Sói; người sống không bao giờ nhận kênh người chết. Trong khoảng rất ngắn ván đã `ENDED` mà phòng chưa về `WAITING`, `CHAT` nhận `WRONG_CHANNEL`.
 
 ## 5. Hành vi kết nối
 
@@ -274,7 +429,7 @@ Khai báo một lần trong `common/protocol.h`, dùng từ Bước 5.
 | `LOGIN`, `LOGIN_FAIL`, `LOGIN_LOCKED` | đăng nhập; trường hợp `ALREADY_LOGGED_IN` ghi là `LOGIN_FAIL ALREADY_LOGGED_IN <u>` |
 | `LOGOUT`, `CHPASS`, `CHPASS_FAIL` | đăng xuất, đổi mật khẩu |
 | `KICK_OLD_SESSION` | phiên cũ bị đá vì đăng nhập nơi khác |
-| `ACCESS_DENIED` | lệnh bị từ chối vì chưa đăng nhập, hoặc lệnh chủ phòng do người không phải chủ gửi (`<CMD> khong phai chu phong`) hoặc do người không ở phòng nào gửi (`<CMD> khong o phong nao`) |
+| `ACCESS_DENIED` | lệnh bị từ chối vì chưa đăng nhập; lệnh chủ phòng (kể cả `START`) do người không phải chủ gửi (`<CMD> khong phai chu phong`) hoặc do người không ở phòng nào gửi (`<CMD> khong o phong nao`); lệnh trong ván bị từ chối (`<CMD> <mã>`, mục 4.6.2) |
 | `ROOM_CREATE`, `ROOM_DELETE` | tạo phòng (`id= name=`); phòng bị xoá khi hết người (`id=`) |
 | `ROOM_JOIN`, `ROOM_LEAVE` | thành viên vào phòng (`id=`); ra khỏi phòng (`id= reason=LEFT/KICKED/DISCONNECTED`) |
 | `ROOM_OWNER` | chuyển chủ phòng (`id= new=`) |
@@ -282,6 +437,10 @@ Khai báo một lần trong `common/protocol.h`, dùng từ Bước 5.
 | `JOIN_REQ`, `JOIN_CANCEL`, `JOIN_ACCEPT`, `JOIN_REJECT`, `JOIN_EXPIRE` | xin vào, huỷ, chấp nhận, từ chối, hết hạn (`id=`, và `target=` với chấp nhận/từ chối) |
 | `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `INVITE_EXPIRE`, `INVITE_CANCEL` | mời, nhận, từ chối, hết hạn lời mời; `INVITE_CANCEL` (`id= target= reason=CANCELLED`) khi lời mời bị huỷ do người được mời vào phòng khác hoặc phòng đầy/đang chơi (`JOIN_CANCEL` cũng ghi khi yêu cầu bị huỷ kiểu này) |
 | `KICK` | chủ phòng đuổi thành viên (`id= target=`) |
+| `GAME_START` | bắt đầu ván (`room= game= n= players=`; `user` là chủ phòng) |
+| `GAME_END` | ván kết thúc (`room= game= winner=`) |
+| `QUIT_GAME` | rời ván (`room=`; thêm `via=ROOM_LEAVE` hoặc `via=SESSION_END` khi không dùng lệnh `QUIT_GAME`) |
+| `ERROR` | lỗi trong ván: không ghi được điểm, không đặt được hẹn giờ |
 
 ## 7. Client terminal (`./bin/client [host] [port]`)
 
@@ -312,10 +471,27 @@ Client không tự kiểm tra luật, chỉ đổi lệnh gõ thành dòng giao 
 | `/role <vai> on\|off` | `ROLESET\|vai\|on/off` |
 | `/raw <dòng>` | `<dòng>` nguyên văn (để thử giao thức bằng tay) |
 | `/help` | không gửi; client in trợ giúp |
-| `/quit` | không gửi; client chờ thêm tối đa 500 ms để nhận nốt phản hồi rồi thoát với mã 0 |
-| dòng không bắt đầu bằng `/` | `CHAT\|<dòng>` (chưa có lệnh `CHAT` nên server trả `ERR\|-\|UNKNOWN_CMD`) |
+| `/start` | `START` |
+| `/bite <u>` | `WOLF_VOTE\|u` |
+| `/wsee <u>` | `WOLFSEER\|u` |
+| `/see <u>` | `SEE\|u` |
+| `/guard <u>` | `GUARD\|u` |
+| `/save` | `WITCH_SAVE` |
+| `/poison <u>` | `WITCH_POISON\|u` |
+| `/pass` | `WITCH_SKIP` |
+| `/nominate <u>` | `NOMINATE\|u` |
+| `/noone` | `NOMINATE_SKIP` |
+| `/hang`, `/spare` | `FINAL\|HANG`, `FINAL\|SPARE` |
+| `/shoot <u>` | `SHOOT\|u` |
+| `/quit` | `QUIT_GAME` (rời ván; **không** thoát client) |
+| `/vote <u>` | `WOLF_VOTE\|u` khi pha là `NIGHT`, ngược lại `NOMINATE\|u` |
+| `/skip` | `WITCH_SKIP` khi pha là `WITCH`, ngược lại `NOMINATE_SKIP` |
+| `/status` | không gửi; client in pha, ngày, số giây còn lại, vai của mình (kèm đồng đội nếu là Sói), danh sách sống/chết |
+| `/exit` | không gửi; client chờ thêm tối đa 500 ms để nhận nốt phản hồi rồi thoát với mã 0 |
+| dòng không bắt đầu bằng `/` | `CHAT\|<dòng>` |
 | `/<lệnh lạ>` | không gửi; client báo lỗi |
 
 - Dòng kết quả dài hơn `MAX_LINE` không được gửi (không cắt cụt); client báo lỗi.
-- Màu hiển thị: `OK` xanh lá, `ERR` đỏ, `EVT` vàng, thông báo của client xanh lam. Ký tự điều khiển trong dòng nhận được bị thay bằng `?`.
-- EOF trên stdin cũng được xử lý như `/quit`. Server đóng kết nối khi chưa `/quit` → client in `Mat ket noi toi server` và thoát với mã 1.
+- Màu hiển thị: `OK` xanh lá, `ERR` đỏ, `EVT` vàng, thông báo của client xanh lơ. Riêng `EVT|CHAT`: `PUBLIC` màu mặc định, `WOLF` đỏ, `DEAD` xám, `ROOM` xanh lơ. Ký tự điều khiển trong dòng nhận được bị thay bằng `?`.
+- **Theo dõi ván:** client nhớ pha, vai, sống/chết từ `GAME_START`/`ROLE`/`PHASE`/`DEATH`, tự đếm ngược theo `<giây>` của `PHASE` và in nhắc khi còn 30, 10, 5 giây (mốc không nhỏ hơn độ dài pha thì không nhắc). Client quên ván khi nhận `GAME_END`, `OK|QUIT_GAME`, `OK|ROOM_LEAVE` hoặc `OK|LOGOUT`. Ngoài ván `/status` in `Khong trong van nao`. Phiên tiếp quản giữa ván chỉ biết những gì nhận được sau đó (tới Bước 7).
+- EOF trên stdin (Ctrl-D) cũng được xử lý như `/exit`. Server đóng kết nối khi client chưa thoát → client in `Mat ket noi toi server` và thoát với mã 1.
