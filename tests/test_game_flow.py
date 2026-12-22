@@ -5,7 +5,6 @@ lenh trong van, chat theo kenh, van tron ven, khong lo vai, hai van song song.
 Cach chay: python3 tests/test_game_flow.py bin/server
 Moi test co server rieng (id phong/van bat dau tu 1); 12 tai khoan seed 1 lan.
 """
-import math
 import os
 import re
 import shutil
@@ -16,11 +15,18 @@ import time
 
 from wwtest import SLOW, Bot, Server, expect, seed_accounts
 
-SCALE = 0.05
+# Thoi gian pha gian theo WW_TEST_SLOW: duoi valgrind bot + server cham nen cua so
+# pha phai rong tuong ung. Moi nguong thoi gian trong file suy ra tu SCALE / SLOW.
+SCALE = 0.05 * SLOW
 ENV = {"WW_TIME_SCALE": str(SCALE)}
 USERS = ("ann", "bob", "cid", "dan", "eve", "fay", "gus", "hal", "ivy", "jon", "kim", "lee")
 T = {"ROLE_REVEAL": 10, "NIGHT": 60, "WITCH": 20, "DAY_ANNOUNCE": 5, "DISCUSS": 120,
      "NOMINATE": 30, "DEFENSE": 30, "FINAL_VOTE": 20, "HUNTER": 20}
+
+
+def phase_secs(name):
+    """So giay server ghi trong EVT|PHASE (lam tron len tu ms nhu server)."""
+    return (int(T[name] * 1000 * SCALE + 0.5) + 999) // 1000
 
 
 class Fresh:
@@ -337,7 +343,7 @@ def t_start_events(srv):
     for n, (r, mates) in roles.items():
         if r != "WOLF":
             eq(mates, "-")
-    rr = math.ceil(T["ROLE_REVEAL"] * SCALE)
+    rr = phase_secs("ROLE_REVEAL")
     for b in bots.values():   # chu phong co the da doc PHASE dau khi cho OK|START
         ph = [l for l in b.hist if l.startswith("EVT|PHASE|")]
         while len(ph) < 2:
@@ -381,7 +387,7 @@ def t_phases_on_timer(srv):
     eq(days, [0, 1, 1, 1, 1, 2])
     for i in range(len(seq) - 1):
         ph, _, secs = seq[i][0]
-        eq(secs, math.ceil(T[ph] * SCALE))
+        eq(secs, phase_secs(ph))
         gap = seq[i + 1][1] - seq[i][1]
         want = T[ph] * SCALE
         expect(abs(gap - want) <= 0.5 * SLOW, "pha %s keo dai %.2fs (can %.2fs)" % (ph, gap, want))
@@ -515,7 +521,7 @@ def t_full_game_village(srv):
     for b in bots.values():
         eq(phase_of(until_pre(b, "EVT|PHASE|", 3.0))[:2], ("DAY_ANNOUNCE", 1))
     el = time.monotonic() - t0
-    expect(el < T["NIGHT"] * SCALE - 0.5, "dem khong ket thuc som (%.2fs)" % el)
+    expect(el < T["NIGHT"] * SCALE - 0.5 * SLOW, "dem khong ket thuc som (%.2fs)" % el)
     expect("EVT|WOLF_VOTE|%s|%s" % (w, v1) in bots[w].hist, "Soi khong thay phieu can")
     for b in bots.values():
         expect(not any(l.startswith("EVT|DEATH|") for l in b.hist), "co nguoi chet dem 1")
@@ -544,7 +550,7 @@ def t_full_game_village(srv):
     for n in FIVE:
         prof = "OK|PROFILE|%s|0|0|1|1" % n if n == w else "OK|PROFILE|%s|3|1|0|1" % n
         eq(reply(bots[n], "PROFILE"), prof)
-    late = drain(bots[w], T["NIGHT"] * SCALE)   # khong con PHASE nao sau khi ket thuc
+    late = drain(bots[w], T["NIGHT"] * SCALE / SLOW)   # khong con PHASE nao sau khi ket thuc
     expect(not any(l.startswith("EVT|PHASE|") for l in late), "PHASE thua: %r" % late)
     drain_all(bots, 0.1)
     check_no_leak(bots, roles)
@@ -607,7 +613,7 @@ def t_early_end_no_skip(srv):
     for b in left.values():
         until_eq(b, "EVT|DEATH|%s|SEER|NIGHT" % s)
     n2 = rec.wait_phase("NIGHT", 2, 3.0)
-    while time.monotonic() < n2 + T["NIGHT"] * SCALE + 0.5:   # qua han cu cua dem 2
+    while time.monotonic() < n2 + T["NIGHT"] * SCALE + 0.5 * SLOW:   # qua han cu cua dem 2
         time.sleep(0.05)
     rec.stop()
     expect("OK|NOMINATE|" + v2 in bots[v1].hist, "v1 khong de cu duoc")
@@ -616,12 +622,12 @@ def t_early_end_no_skip(srv):
        [("NIGHT", 1), ("DAY_ANNOUNCE", 1), ("DISCUSS", 1), ("NOMINATE", 1), ("DEFENSE", 1),
         ("NIGHT", 2), ("DAY_ANNOUNCE", 2), ("DISCUSS", 2)])
     gap = [seq[i + 1][2] - seq[i][2] for i in range(len(seq) - 1)]
-    expect(gap[0] < T["NIGHT"] * SCALE - 0.5, "dem 1 khong xong som: %.2f" % gap[0])
+    expect(gap[0] < T["NIGHT"] * SCALE - 0.5 * SLOW, "dem 1 khong xong som: %.2f" % gap[0])
     want = T["DISCUSS"] * SCALE
     expect(abs(gap[2] - want) <= 0.5 * SLOW, "DISCUSS %.2fs (can %.2fs)" % (gap[2], want))
-    expect(gap[3] < T["NOMINATE"] * SCALE - 0.5, "NOMINATE khong xong som: %.2f" % gap[3])
-    expect(gap[4] < T["DEFENSE"] * SCALE - 0.5, "DEFENSE khong xong ngay: %.2f" % gap[4])
-    expect(gap[5] < T["NIGHT"] * SCALE - 0.5, "dem 2 khong xong som: %.2f" % gap[5])
+    expect(gap[3] < T["NOMINATE"] * SCALE - 0.5 * SLOW, "NOMINATE khong xong som: %.2f" % gap[3])
+    expect(gap[4] < T["DEFENSE"] * SCALE - 0.5 * SLOW, "DEFENSE khong xong ngay: %.2f" % gap[4])
+    expect(gap[5] < T["NIGHT"] * SCALE - 0.5 * SLOW, "dem 2 khong xong som: %.2f" % gap[5])
     close_all(bots)
 
 
@@ -731,7 +737,7 @@ def t_witch_hunter_7(srv):
         eq(phase_of(until_pre(bots[n], "EVT|PHASE|"))[:2], ("DISCUSS", 1))
         if n == h:
             el = time.monotonic() - t0
-            expect(el < T["HUNTER"] * SCALE - 0.3, "HUNTER khong xong som (%.2fs)" % el)
+            expect(el < T["HUNTER"] * SCALE - 0.3 * SLOW, "HUNTER khong xong som (%.2fs)" % el)
     drain_all(bots, 0.2)
     for n, b in bots.items():
         if n != wi:
