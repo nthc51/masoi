@@ -425,12 +425,21 @@ static int final_done(const Game *g)
     return 1;
 }
 
+/* Da ban, khong con Tho san cho ban, hoac khong con ai de ban. */
+static int hunter_done(const Game *g)
+{
+    if (g->hunter < 0 || g->shot_done) return 1;
+    for (int i = 0; i < g->n; i++)
+        if (i != g->hunter && g->p[i].alive) return 0;
+    return 1;
+}
+
 int game_phase_done(const Game *g)
 {
     switch (g->phase) {
     case PHASE_NIGHT:      return night_done(g);
     case PHASE_WITCH:      return witch_done(g);
-    case PHASE_HUNTER:     return g->hunter < 0 || g->shot_done;
+    case PHASE_HUNTER:     return hunter_done(g);
     case PHASE_NOMINATE:   return nominate_done(g);
     case PHASE_DEFENSE:    return !alive_target(g, g->nominee);
     case PHASE_FINAL_VOTE: return final_done(g);
@@ -590,15 +599,22 @@ ChatChan game_chat_channel(const Game *g, int a)
     }
 }
 
-/* ---- Task 4: tinh diem (stub) ---- */
+/* ---- tinh diem (muc 6.7, 6.8) ---- */
+/* Thang theo phe, ke ca da chet; roi van luon thua; chua xong van thi 0. */
 int game_player_won(const Game *g, int a)
 {
-    (void)g; (void)a;
-    return 0;
+    if (a < 0 || a >= g->n || g->p[a].quit) return 0;
+    Role r = g->p[a].role;
+    switch (g->winner) {
+    case WIN_WOLVES:  return game_is_wolf(r);
+    case WIN_VILLAGE: return !game_is_wolf(r) && r != ROLE_IDIOT;
+    case WIN_IDIOT:   return r == ROLE_IDIOT;
+    default:          return 0;
+    }
 }
 
 int game_new_score(int old, int won)
 {
-    (void)won;
-    return old;
+    int score = won ? old + SCORE_WIN : old - SCORE_LOSS;
+    return score < 0 ? 0 : score;
 }

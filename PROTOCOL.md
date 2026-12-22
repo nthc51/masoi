@@ -240,6 +240,13 @@ Không có phòng nào: đúng một dòng `OK|ROOM_LIST|0/0`. Client gom đủ 
 
 Giá trị lý do/kết quả (`RS_*`): `LEFT`, `KICKED`, `DISCONNECTED`, `CANCELLED`, `EXPIRED`, `REJECTED`, `ACCEPTED`. Giá trị bật/tắt: `ON`, `OFF`.
 
+### 4.5 Tên vai và pha
+
+Khai báo một lần trong `common/protocol.h`, dùng từ Bước 5.
+
+- **Vai** (9): `WOLF`, `VILLAGER`, `WOLFSEER`, `SEER`, `GUARD`, `WITCH`, `HUNTER`, `ELDER`, `IDIOT` (Ma sói, Dân làng, Sói tiên tri, Tiên tri, Bảo vệ, Phù thủy, Thợ săn, Già làng, Kẻ ngốc).
+- **Pha** (10): `ROLE_REVEAL`, `NIGHT`, `WITCH`, `DAY_ANNOUNCE`, `HUNTER`, `DISCUSS`, `NOMINATE`, `DEFENSE`, `FINAL_VOTE`, `ENDED`.
+
 ## 5. Hành vi kết nối
 
 - **Hàng đợi ra:** mỗi kết nối có hàng đợi gửi riêng, và server chỉ `send()` khi socket báo `POLLOUT`. Nếu hàng đợi vượt `OUTQ_LIMIT` = **256 KB** (client không đọc dữ liệu), server **ngắt kết nối đó**. Các client khác không bị chậm.

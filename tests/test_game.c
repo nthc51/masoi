@@ -1023,6 +1023,8 @@ static void test_hunter_night_parity(void)
     CHECK(g.phase == PHASE_DAY_ANNOUNCE && g.winner == WIN_NONE);
     step(&g, &r);
     CHECK(r.to == PHASE_HUNTER);
+    step(&g, &r);
+    CHECK(r.to == PHASE_ENDED && r.winner == WIN_WOLVES);
 
     static const Role one[5] = { ROLE_WOLF, ROLE_HUNTER, ROLE_VILLAGER,
                                  ROLE_VILLAGER, ROLE_VILLAGER };
@@ -1232,6 +1234,213 @@ static void test_ended_noop(void)
     CHECK(g.phase == PHASE_ENDED && r.winner == WIN_VILLAGE);
 }
 
+/* (b) Khong con ai de ban thi HUNTER xong ngay. */
+static void test_hunter_no_target(void)
+{
+    static const Role roles[3] = { ROLE_WOLF, ROLE_HUNTER, ROLE_WITCH };
+    Game g;
+    GameReport r;
+    for (int witch_leaves = 0; witch_leaves < 2; witch_leaves++) {
+        game_init_fixed(&g, 3, N7, roles);
+        step(&g, &r);
+        CHECK(game_wolf_vote(&g, 0, 1) == GE_OK);
+        to_witch(&g, 1);
+        CHECK(game_witch_poison(&g, 2, 0) == GE_OK);
+        to_day(&g, &r);
+        CHECK(r.ndeaths == 2);
+        if (witch_leaves) quit(&g, 2, &r);
+        step(&g, &r);
+        CHECK(r.to == PHASE_HUNTER);
+        CHECK(game_phase_done(&g) == witch_leaves);
+        step(&g, &r);
+        CHECK(r.ndeaths == 0 && r.to == PHASE_ENDED && r.winner == WIN_VILLAGE);
+    }
+}
+
+/* ---- Task 4: tinh diem, van tron ---- */
+static void test_score_floor(void)
+{
+    CHECK(game_new_score(0, 0) == 0);
+    CHECK(game_new_score(1, 0) == 0);
+    CHECK(game_new_score(5, 0) == 4);
+    CHECK(game_new_score(0, 1) == 3);
+    CHECK(game_new_score(7, 1) == 10);
+}
+
+/* won[i] viet tay theo thu tu ghe. */
+static void check_won(const Game *g, const int won[])
+{
+    for (int i = 0; i < g->n; i++) CHECK(game_player_won(g, i) == won[i]);
+    CHECK(game_player_won(g, -1) == 0);
+    CHECK(game_player_won(g, g->n) == 0);
+    CHECK(game_player_won(g, 99) == 0);
+}
+
+static void test_player_won(void)
+{
+    static const Role roles[7] = { ROLE_WOLF, ROLE_WOLFSEER, ROLE_SEER, ROLE_HUNTER,
+                                   ROLE_IDIOT, ROLE_VILLAGER, ROLE_VILLAGER };
+    static const int none[7]    = { 0, 0, 0, 0, 0, 0, 0 };
+    static const int village[7] = { 0, 0, 1, 1, 0, 0, 1 };
+    static const int wolves[7]  = { 1, 1, 0, 0, 0, 0, 0 };
+    static const int idiot[7]   = { 0, 0, 0, 0, 1, 0, 0 };
+    Game g;
+
+    game_init_fixed(&g, 7, N7, roles);              /* chua ket thuc */
+    check_won(&g, none);
+
+    g.p[0].alive = g.p[1].alive = 0;
+    g.p[2].alive = g.p[3].alive = 0;                /* Tien tri, Tho san da chet */
+    g.p[5].alive = 0;
+    g.p[5].quit = 1;                                /* Dan lang roi van */
+    g.phase = PHASE_ENDED;
+    g.winner = WIN_VILLAGE;
+    check_won(&g, village);
+
+    game_init_fixed(&g, 7, N7, roles);              /* Soi da chet van thang */
+    g.p[0].alive = 0;
+    g.phase = PHASE_ENDED;
+    g.winner = WIN_WOLVES;
+    check_won(&g, wolves);
+    g.p[0].quit = 1;                                /* Soi roi van thi thua */
+    CHECK(game_player_won(&g, 0) == 0 && game_player_won(&g, 1) == 1);
+
+    game_init_fixed(&g, 7, N7, roles);
+    g.p[4].alive = 0;
+    g.phase = PHASE_ENDED;
+    g.winner = WIN_IDIOT;
+    check_won(&g, idiot);
+}
+
+static const Role R5[5] = { ROLE_WOLF, ROLE_SEER, ROLE_GUARD,
+                            ROLE_VILLAGER, ROLE_VILLAGER };
+
+static void step_to(Game *g, GameReport *r, GamePhase from, GamePhase to)
+{
+    step(g, r);
+    CHECK(r->from == from && r->to == to && g->phase == to);
+    CHECK(r->winner == g->winner);
+}
+
+static void test_full_game_village(void)
+{
+    static const int won[5] = { 0, 1, 1, 1, 1 };
+    Game g;
+    GameReport r;
+    int x = -1;
+    game_init_fixed(&g, 5, N7, R5);
+    step_to(&g, &r, PHASE_ROLE_REVEAL, PHASE_NIGHT);
+    CHECK(g.day == 1 && r.ndeaths == 0);
+
+    CHECK(game_wolf_vote(&g, 0, 3) == GE_OK);
+    CHECK(game_see(&g, 1, 0, &x) == GE_OK && x == 1);
+    CHECK(game_guard(&g, 2, 3) == GE_OK);
+    CHECK(game_phase_done(&g));
+    step_to(&g, &r, PHASE_NIGHT, PHASE_DAY_ANNOUNCE);
+    CHECK(r.ndeaths == 0 && g.p[3].alive);
+    step_to(&g, &r, PHASE_DAY_ANNOUNCE, PHASE_DISCUSS);
+    step_to(&g, &r, PHASE_DISCUSS, PHASE_NOMINATE);
+
+    for (int i = 1; i < 5; i++) CHECK(game_nominate(&g, i, 0) == GE_OK);
+    CHECK(game_nominate(&g, 0, -1) == GE_OK);
+    CHECK(game_phase_done(&g));
+    step_to(&g, &r, PHASE_NOMINATE, PHASE_DEFENSE);
+    CHECK(r.nominee == 0 && r.votes[0] == -1 && r.ndeaths == 0);
+    for (int i = 1; i < 5; i++) CHECK(r.votes[i] == 0);
+    step_to(&g, &r, PHASE_DEFENSE, PHASE_FINAL_VOTE);
+
+    for (int i = 1; i < 5; i++) CHECK(game_final(&g, i, FV_HANG) == GE_OK);
+    CHECK(game_phase_done(&g));
+    step_to(&g, &r, PHASE_FINAL_VOTE, PHASE_ENDED);
+    CHECK(r.hang == 4 && r.spare == 0 && r.hanged == 0);
+    CHECK(r.votes[0] == FV_NONE && r.votes[4] == FV_HANG);
+    check_one_death(&g, &r, 0, DC_HANGED);
+    CHECK(r.winner == WIN_VILLAGE);
+    check_won(&g, won);
+}
+
+static void test_full_game_wolves(void)
+{
+    static const int won[5] = { 1, 0, 0, 0, 0 };
+    Game g;
+    GameReport r;
+    game_init_fixed(&g, 5, N7, R5);
+    step_to(&g, &r, PHASE_ROLE_REVEAL, PHASE_NIGHT);
+    CHECK(game_wolf_vote(&g, 0, 3) == GE_OK);       /* dem 1 */
+    step_to(&g, &r, PHASE_NIGHT, PHASE_DAY_ANNOUNCE);
+    check_one_death(&g, &r, 3, DC_BITTEN);
+    step_to(&g, &r, PHASE_DAY_ANNOUNCE, PHASE_DISCUSS);
+    step_to(&g, &r, PHASE_DISCUSS, PHASE_NOMINATE);
+
+    CHECK(game_nominate(&g, 0, 4) == GE_OK);
+    CHECK(game_nominate(&g, 1, 4) == GE_OK);
+    step_to(&g, &r, PHASE_NOMINATE, PHASE_DEFENSE);
+    CHECK(r.nominee == 4 && r.votes[0] == 4 && r.votes[3] == -2);
+    step_to(&g, &r, PHASE_DEFENSE, PHASE_FINAL_VOTE);
+    CHECK(game_final(&g, 0, FV_HANG) == GE_OK);
+    CHECK(game_final(&g, 1, FV_HANG) == GE_OK);
+    CHECK(game_final(&g, 2, FV_SPARE) == GE_OK);
+    step_to(&g, &r, PHASE_FINAL_VOTE, PHASE_NIGHT);
+    CHECK(r.hang == 2 && r.spare == 1 && r.hanged == 4 && g.day == 2);
+    check_one_death(&g, &r, 4, DC_HANGED);
+
+    CHECK(game_wolf_vote(&g, 0, 2) == GE_OK);       /* dem 2 */
+    step_to(&g, &r, PHASE_NIGHT, PHASE_DAY_ANNOUNCE);
+    check_one_death(&g, &r, 2, DC_BITTEN);
+    CHECK(r.winner == WIN_NONE);
+    step_to(&g, &r, PHASE_DAY_ANNOUNCE, PHASE_ENDED);
+    CHECK(r.winner == WIN_WOLVES && r.ndeaths == 0);
+    check_won(&g, won);
+}
+
+/* Kenh Soi khong bao gio tra cho nguoi khong phai Soi; ghi lai pha da qua. */
+static void check_no_leak(const Game *g, unsigned *seen)
+{
+    *seen |= 1u << g->phase;
+    for (int i = 0; i < g->n; i++)
+        if (!game_is_wolf(g->p[i].role))
+            CHECK(game_chat_channel(g, i) != CH_WOLF);
+}
+
+static void leak_step(Game *g, unsigned *seen)
+{
+    GameReport r;
+    step(g, &r);
+    check_no_leak(g, seen);
+}
+
+static void test_secret_api(void)
+{
+    Game g;
+    unsigned seen = 0;
+    int x = -1;
+    game_init_fixed(&g, 7, N7, R7);
+    check_no_leak(&g, &seen);
+    leak_step(&g, &seen);                           /* NIGHT */
+    CHECK(game_see(&g, CID, DAN, &x) == GE_OK && x == 0);
+    CHECK(game_wolfseer(&g, BOB, DAN, &x) == GE_OK && x == 0);
+    wolves_bite(&g, DAN);
+    leak_step(&g, &seen);                           /* WITCH */
+    for (int i = 0; i < 3; i++) leak_step(&g, &seen); /* toi NOMINATE */
+    CHECK(g.phase == PHASE_NOMINATE);
+    CHECK(game_nominate(&g, ANN, FAY) == GE_OK);
+    leak_step(&g, &seen);                           /* DEFENSE */
+    leak_step(&g, &seen);                           /* FINAL_VOTE */
+    CHECK(game_final(&g, ANN, FV_HANG) == GE_OK);
+    leak_step(&g, &seen);                           /* HUNTER */
+    CHECK(g.phase == PHASE_HUNTER);
+    leak_step(&g, &seen);                           /* NIGHT 2 */
+    CHECK(game_see(&g, CID, BOB, &x) == GE_OK && x == 1);
+    CHECK(game_wolfseer(&g, BOB, CID, &x) == GE_OK && x == 1);
+    GameReport r;
+    quit(&g, ANN, &r);
+    check_no_leak(&g, &seen);
+    quit(&g, BOB, &r);
+    check_no_leak(&g, &seen);                       /* ENDED */
+    CHECK(g.phase == PHASE_ENDED);
+    CHECK(seen == (1u << PHASE__COUNT) - 1);        /* du moi pha */
+}
+
 int main(void)
 {
     test_deal_table();
@@ -1281,6 +1490,12 @@ int main(void)
     test_win_order();
     test_chat_channel();
     test_ended_noop();
+    test_hunter_no_target();
+    test_score_floor();
+    test_player_won();
+    test_full_game_village();
+    test_full_game_wolves();
+    test_secret_api();
     printf("test_game: %d/%d %s\n", g_checks - g_fails, g_checks,
            g_fails ? "FAIL" : "PASS");
     return g_fails ? 1 : 0;
