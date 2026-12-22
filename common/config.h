@@ -46,5 +46,17 @@
 #define ACCOUNTS_FILE "data/accounts.txt"
 #define LOG_DIR       "logs"
 #define SERVER_LOG    "logs/server.log"
+#define GAMES_DIR     "logs/games"
+#define GAMES_INDEX   "logs/games/index.txt"
+#define DOWNLOAD_DIR  "downloads"      /* client luu file nhan duoc */
+
+/* Log van va lich su */
+#define GAMELOG_VOTE_MAX (64 * 1024)   /* log qua muc nay thi thoi ghi phieu can */
+#define HISTORY_SIZE     10
+#define HISTORY_TAIL     (256 * 1024)  /* chi doc phan cuoi index */
+
+/* Gioi han toc do CHAT / WOLF_VOTE moi ket noi (giay that) */
+#define RATE_BURST    10
+#define RATE_PER_SEC  5
 
 #endif

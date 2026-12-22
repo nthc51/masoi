@@ -129,6 +129,17 @@ int net_send_line(int cid, const char *line)
     return 0;
 }
 
+int net_send_raw(int cid, const void *data, size_t len)
+{
+    if (!net_is_open(cid)) return -1;
+    if (len == 0) return 0;
+    if (data == NULL || outq_reserve(cid, len, 0) < 0) return -1;
+    Conn *c = &g_conns[cid];
+    memcpy(c->out + c->out_len, data, len);
+    c->out_len += len;
+    return 0;
+}
+
 int net_sendf(int cid, const char *fmt, ...)
 {
     if (!net_is_open(cid) || fmt == NULL) return -1;

@@ -200,6 +200,12 @@ int proto_find_cmd(const char *name);
 #define VERDICT_HANGED       "HANGED"      /* FINAL_RESULT */
 #define VERDICT_SPARED       "SPARED"
 
+/* ---- Buoc 6: gui file log van, gioi han toc do ---- */
+#define E_RATE_LIMIT         "RATE_LIMIT"
+/* EVT|FILE_BEGIN|<ten>|<so byte>, dung <so byte> byte tho, EVT|FILE_END|<ten> */
+#define EV_FILE_BEGIN        "FILE_BEGIN"
+#define EV_FILE_END          "FILE_END"
+
 /* ---- Vai dac biet (chu phong bat/tat) ---- */
 #define ROLE_SPECIALS(X) \
     X(WOLFSEER) X(SEER) X(GUARD) X(WITCH) X(HUNTER) X(ELDER) X(IDIOT)

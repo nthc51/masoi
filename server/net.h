@@ -4,6 +4,8 @@
 #ifndef WW_NET_H
 #define WW_NET_H
 
+#include <stddef.h>
+
 typedef void (*net_line_fn)(int cid, char *line);   /* cid = chi so ket noi 0..MAX_CLIENTS-1 */
 typedef void (*net_toolong_fn)(int cid);
 
@@ -23,6 +25,9 @@ void net_set_hooks(net_conn_fn on_open, net_conn_fn on_close);
  * vuot OUTQ_LIMIT (client khong doc) hoac het bo nho -> net_close(cid) va tra -1. */
 int  net_send_line(int cid, const char *line);
 int  net_sendf(int cid, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+/* Them dung len byte tho vao cung hang doi (khong them '\n'), cung quy tac
+ * OUTQ_LIMIT nhu net_send_line. len = 0 -> 0. */
+int  net_send_raw(int cid, const void *data, size_t len);
 /* Chi danh dau; cuoi vong poll moi gui not hang doi ra (1 lan, khong chan),
  * SHUT_WR, xa bo dem vao roi close(). */
 void net_close(int cid);

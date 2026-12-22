@@ -225,6 +225,50 @@ static void test_close_other_mid_round(void)
     rounds(2);
 }
 
+/* net_send_raw: byte tho chung hang doi voi net_send_line, khong them '\n'. */
+#define RAW_BYTES 5000
+static void test_send_raw(void)
+{
+    int fd = connect_client();
+    int cid = learn_cid(fd);
+    CHECK(cid >= 0);
+
+    static char raw[RAW_BYTES];
+    for (int i = 0; i < RAW_BYTES; i++) raw[i] = (char)(i % 251);   /* co '\0', '\n' */
+    CHECK(net_send_raw(cid, raw, 0) == 0);
+    CHECK(net_send_line(cid, "A") == 0);
+    CHECK(net_send_raw(cid, raw, sizeof raw) == 0);
+    CHECK(net_send_line(cid, "B") == 0);
+    rounds(3);
+
+    static char want[RAW_BYTES + 4], got[RAW_BYTES + 4];
+    memcpy(want, "A\n", 2);
+    memcpy(want + 2, raw, RAW_BYTES);
+    memcpy(want + 2 + RAW_BYTES, "B\n", 2);
+    size_t n = 0;
+    while (n < sizeof got) {
+        ssize_t r = recv(fd, got + n, sizeof got - n, 0);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    CHECK(n == sizeof got && memcmp(got, want, sizeof got) == 0);
+
+    /* dung bang OUTQ_LIMIT thi duoc, them 1 byte thi ngat */
+    char *big = calloc(1, OUTQ_LIMIT);
+    CHECK(big != NULL);
+    if (big) {
+        CHECK(net_send_raw(cid, big, OUTQ_LIMIT) == 0);
+        CHECK(net_send_raw(cid, big, 1) == -1);
+        CHECK(net_is_open(cid) == 0);
+        CHECK(net_send_raw(cid, big, 1) == -1);
+    }
+    free(big);
+    rounds(2);
+    CHECK(net_peer(cid) == NULL);
+    CHECK(recv(fd, got, sizeof got, 0) <= 0);   /* khong gui not */
+    close(fd);
+}
+
 #define BUDGET_TOTAL 200000
 /* gui tiep phan con lai, khong chan; tra ve tong da gui */
 static size_t pump(int fd, const char *data, size_t sent)
@@ -281,6 +325,7 @@ int main(void)
     test_slot_reuse();
     test_close_other_mid_round();
     test_read_budget();
+    test_send_raw();
 
     net_shutdown();
     printf("test_net_close: %d/%d PASS\n", g_checks - g_fails, g_checks);
