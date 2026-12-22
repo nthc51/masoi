@@ -979,8 +979,8 @@ def phony_targets():
 
 
 def t_readme_in_sync(_srv):
-    """Moi lenh gach cheo cua client nam trong 1 dong bang cua README.md; moi target make
-    README nhac toi deu co that."""
+    """Moi lenh gach cheo cua client nam o cot dau cua 1 bang trong README.md; moi target
+    make README nhac toi deu co that."""
     src = read_repo("client", "commands.c")
     cmds = re.findall(r'^    \{ "(\w+)",\s*"[A-Z]', src, re.M)
     cmds += re.findall(r'is_cmd\(word, wlen, "(\w+)"\)', src)
@@ -988,7 +988,7 @@ def t_readme_in_sync(_srv):
     path = os.path.join(ROOT, "README.md")
     expect(os.path.exists(path), "chua co README.md")
     doc = read_repo("README.md")
-    rows = "\n".join(l for l in doc.split("\n") if l.startswith("|"))
+    rows = "\n".join(l.split(" | ")[0] for l in doc.split("\n") if l.startswith("|"))
     eq(["/" + c for c in cmds if not re.search(r"`/%s[ `]" % c, rows)], [])
     used = set()
     for l in code_lines(doc):
