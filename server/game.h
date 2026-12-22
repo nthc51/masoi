@@ -34,6 +34,17 @@ typedef struct {
     int        bite;           /* nguoi Soi chon can dem nay, -1 neu khong */
     int        nominee;        /* -1 neu khong ai len gian */
     Winner     winner;
+    /* ---- noi bo cua game.c, nguoi goi khong dung ---- */
+    int        wolf_vote[MAX_PLAYERS]; /* phieu can, -1 neu chua chon */
+    int        seer_done, wolfseer_done;
+    int        guard_target;   /* dem nay, -1 neu chua chon */
+    int        guard_prev;     /* dem ngay truoc, -1 neu khong bao ve ai */
+    int        save_used, poison_used; /* ca van */
+    int        saved;          /* da cuu dem nay */
+    int        poisoned;       /* bi dau doc dem nay, -1 */
+    int        witch_skipped;
+    int        hunter;         /* Tho san cho ban, -1 */
+    GamePhase  after_hunter;   /* pha tiep theo sau HUNTER */
 } Game;
 
 typedef struct { int idx; DeathCause cause; } GameDeath;
