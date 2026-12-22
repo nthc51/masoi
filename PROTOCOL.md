@@ -334,7 +334,7 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 |---|---|---|
 | `EVT\|GAME_START\|<game_id>\|<n>\|u1,u2,...` (`EV_GAME_START`) | mọi người chơi | bắt đầu ván |
 | `EVT\|ROLE\|<vai>\|<đồng đội Sói u1,u2 hoặc ->` (`EV_ROLE`) | từng người (riêng) | sau `GAME_START`; người không phải Sói luôn là `-` |
-| `EVT\|PHASE\|<pha>\|<ngày>\|<giây>` (`EV_PHASE`) | người chơi còn trong phòng | vào mỗi pha; `ENDED` có giây = 0 |
+| `EVT\|PHASE\|<pha>\|<ngày>\|<giây>` (`EV_PHASE`) | người chơi còn trong phòng | vào mỗi pha; `ENDED` có giây = 0; cũng là dòng cuối khối `RESYNC`, khi đó `<giây>` là thời gian **còn lại** (mục 4.6.9) |
 | `EVT\|WOLF_VOTE\|<sói>\|<mục tiêu>` (`EV_WOLF_VOTE`) | Sói còn sống | mỗi lần một Sói chọn hoặc đổi phiếu |
 | `EVT\|WITCH_INFO\|<người bị cắn hoặc ->\|<bình cứu 0/1>\|<bình độc 0/1>` (`EV_WITCH_INFO`) | Phù thủy (riêng) | vào pha `WITCH`; báo cả khi người bị cắn đang được bảo vệ |
 | `EVT\|DEATH\|<u>\|<vai>\|<nguyên nhân>` (`EV_DEATH`) | người chơi còn trong phòng | công bố cái chết, lật vai |
@@ -346,8 +346,8 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 | `EVT\|GAME_RESULT\|<u>\|<vai>\|<WIN/LOSE>\|<thay đổi>\|<điểm mới>` (`EV_GAME_RESULT`) | người chơi còn trong phòng | ngay sau `GAME_END`, mỗi người trong ván một dòng (kể cả người đã rời) |
 | `EVT\|FILE_BEGIN\|<tên>\|<số byte>` (`EV_FILE_BEGIN`) | người chơi còn trong phòng | sau các `GAME_RESULT`; theo sau là byte thô của file log (mục 4.6.8) |
 | `EVT\|FILE_END\|<tên>` (`EV_FILE_END`) | người chơi còn trong phòng | ngay sau byte cuối của file |
-| `EVT\|PLAYER_DC\|<u>` (`EV_PLAYER_DC`) | người chơi còn trong phòng | `u` mất kết nối giữa ván, đang được giữ chỗ (mục 4.6.9) |
-| `EVT\|PLAYER_BACK\|<u>` (`EV_PLAYER_BACK`) | người chơi còn trong phòng, trừ `u` | `u` đã đăng nhập lại trong hạn giữ chỗ |
+| `EVT\|PLAYER_DC\|<u>` (`EV_PLAYER_DC`) | người chơi còn trong phòng | `u` mất kết nối giữa ván, đang được giữ chỗ; có thể đến muộn (mục 4.6.9) |
+| `EVT\|PLAYER_BACK\|<u>` (`EV_PLAYER_BACK`) | người chơi còn trong phòng, trừ `u` | `u` đã đăng nhập lại trong hạn giữ chỗ; chỉ khi trước đó đã gửi `PLAYER_DC` |
 | `EVT\|RESYNC\|...`, `EVT\|RESYNC_INFO\|...`, `EVT\|POTIONS\|...` (`EV_RESYNC`, `EV_RESYNC_INFO`, `EV_POTIONS`) | phiên mới của người đang trong ván (riêng) | trong khối `RESYNC` (mục 4.6.9) |
 
 **Giá trị**
@@ -367,7 +367,7 @@ Mã lỗi mới: `NOT_IN_GAME` (`E_NOT_IN_GAME`), `DEAD` (`E_DEAD`), `WRONG_PHAS
 
 #### 4.6.4 Pha, hẹn giờ và thứ tự dòng
 
-Thời gian: `ROLE_REVEAL` 10 s, `NIGHT` 60, `WITCH` 20, `DAY_ANNOUNCE` 5, `HUNTER` 20, `DISCUSS` 120, `NOMINATE` 30, `DEFENSE` 30, `FINAL_VOTE` 20, đều × `WW_TIME_SCALE`. `<giây>` trong `EVT|PHASE` là thời lượng đã nhân, làm tròn lên.
+Thời gian: `ROLE_REVEAL` 10 s, `NIGHT` 60, `WITCH` 20, `DAY_ANNOUNCE` 5, `HUNTER` 20, `DISCUSS` 120, `NOMINATE` 30, `DEFENSE` 30, `FINAL_VOTE` 20, đều × `WW_TIME_SCALE`. `<giây>` trong `EVT|PHASE` là thời lượng đã nhân, làm tròn lên; riêng trong khối `RESYNC` là thời gian còn lại của pha.
 
 Kết thúc sớm (server đổi pha ngay, hẹn giờ cũ bị huỷ):
 
@@ -462,9 +462,10 @@ Client bị dừng bằng Ctrl+C giữa lúc nhận có thể để lại file `
 
 **Giữ chỗ.** Khi một người đang trong ván (sống hoặc đã chết, chưa rời ván) mất kết nối:
 
-- Người chơi còn lại nhận `EVT|PLAYER_DC|u`. Người đó vẫn là thành viên phòng (vẫn là chủ phòng nếu đang là chủ) và vẫn được tính như trước: còn sống thì vẫn còn sống.
+- Người chơi còn lại nhận `EVT|PLAYER_DC|u` (có hạn mức, xem dưới). Người đó vẫn là thành viên phòng (vẫn là chủ phòng nếu đang là chủ) và vẫn được tính như trước: còn sống thì vẫn còn sống.
 - Hạn giữ chỗ là `T_RECONNECT` = 90 s × `WW_TIME_SCALE`. **Mỗi lần** mất kết nối được trọn hạn mới.
-- Đăng nhập lại trong hạn: người khác nhận `EVT|PLAYER_BACK|u`, người quay lại nhận `OK|LOGIN`, `EVT|ROOM_INFO` và khối `RESYNC`.
+- Đăng nhập lại trong hạn: người khác nhận `EVT|PLAYER_BACK|u` (nếu đã nhận `PLAYER_DC`), người quay lại nhận `OK|LOGIN`, `EVT|ROOM_INFO` và khối `RESYNC`.
+- **Hạn mức thông báo:** mỗi người chơi trong ván có `DC_NOTICE_BURST` = 5 token, mỗi `DC_NOTICE_SEC` = 5 giây **thật** hồi 1 (không nhân `WW_TIME_SCALE`); kết nối lại không làm đầy lại. Mỗi `PLAYER_DC` tốn 1 token. Hết token thì server chưa báo gì; khi có token mà người đó vẫn vắng thì gửi `PLAYER_DC` lúc đó, còn nếu đã quay lại thì không có cả `PLAYER_DC` lẫn `PLAYER_BACK`. Vì vậy hai dòng này xen kẽ nhau (ngoại lệ hiếm: `u` rớt tiếp đúng lúc server đang gửi `PLAYER_BACK` thì có người nhận hai `PLAYER_DC` liền); dòng cuối cùng nhận được luôn là trạng thái đã báo mới nhất. Hạn giữ chỗ không đổi: vẫn tính từ lúc mất kết nối.
 - Quá hạn: như chủ động rời ván (mục 4.6.5): `EVT|DEATH|u|<vai>|QUIT` (nếu còn sống), xét thắng thua, `EVT|ROOM_LEAVE|u|DISCONNECTED`, tính thua.
 - Ván kết thúc trước khi họ quay lại: xem mục 4.6.4. Đăng nhập trong khoảng rất ngắn ván đã `ENDED` mà chưa gửi phần kết thúc thì không có `PLAYER_BACK` và không có `RESYNC`, nhưng vẫn tính là đang kết nối.
 - Người rớt đúng lúc server đang gửi `GAME_START` có thể khiến người khác thấy `PLAYER_DC` trước `GAME_START`.
@@ -474,9 +475,9 @@ Client bị dừng bằng Ctrl+C giữa lúc nhận có thể để lại file `
 
 | Dòng | Khi nào |
 |---|---|
-| `EVT\|RESYNC\|<game_id>\|<n>\|<tâm điểm>\|<u>:<ALIVE/DEAD>:<vai/->:<ON/OFF>,...` | luôn có; người chơi theo thứ tự chỗ ngồi. `<vai>` chỉ có khi `DEAD`, người còn sống (kể cả chính mình) là `-`. `ON` = tài khoản đang có phiên, `OFF` = không (người đã rời ván mà đang đăng nhập cũng là `ON`). `<tâm điểm>`: người trên giàn ở `DEFENSE`/`FINAL_VOTE`, Thợ săn đang chờ bắn ở `HUNTER`, còn lại `-` |
+| `EVT\|RESYNC\|<game_id>\|<n>\|<tâm điểm>\|<u>:<ALIVE/DEAD>:<vai/->:<ON/OFF>,...` | luôn có; người chơi theo thứ tự chỗ ngồi. `<vai>` chỉ có khi `DEAD`, người còn sống (kể cả chính mình) là `-`. `OFF` = đã báo `PLAYER_DC` mà chưa báo `PLAYER_BACK`, còn lại `ON` (người vừa rớt mà `PLAYER_DC` còn bị hoãn vẫn là `ON`); người nhận luôn là `ON`; người đã rời ván: `ON` nếu tài khoản đang có phiên, `OFF` nếu không. `<tâm điểm>`: người trên giàn ở `DEFENSE`/`FINAL_VOTE`, Thợ săn đang chờ bắn ở `HUNTER`, còn lại `-` |
 | `EVT\|ROLE\|<vai>\|<đồng đội/->` | luôn có, như lúc bắt đầu ván |
-| `EVT\|RESYNC_INFO\|<đêm>\|<nội dung>` | mỗi kết quả riêng đã nhận, theo thứ tự nhận; nội dung là dòng gốc bỏ tiền tố `OK\|`/`EVT\|`: `SEE\|u\|WOLF`, `WOLFSEER\|u\|SEER`, `WITCH_INFO\|u\|1\|1` |
+| `EVT\|RESYNC_INFO\|<đêm>\|<nội dung>` | mỗi kết quả riêng của người nhận, theo thứ tự có, kể cả kết quả có trong lúc họ vắng mặt; nội dung là dòng gốc bỏ tiền tố `OK\|`/`EVT\|`: `SEE\|u\|WOLF`, `WOLFSEER\|u\|SEER`, `WITCH_INFO\|u\|1\|1` |
 | `EVT\|POTIONS\|<cứu 0/1>\|<độc 0/1>` | người nhận là Phù thủy còn sống: số bình còn **hiện tại** |
 | `EVT\|WOLF_VOTE\|<sói>\|<mục tiêu>` | pha `NIGHT`, người nhận là Sói còn sống: phiếu đêm nay của từng Sói còn sống (mục tiêu còn sống) |
 | `EVT\|PHASE\|<pha>\|<ngày>\|<giây còn lại>` | luôn có, dòng **cuối** khối; giây làm tròn lên, tối thiểu 0 |
@@ -512,11 +513,12 @@ EVT|PHASE|NIGHT|2|3
 - mình đã hành động hay bỏ phiếu trong pha này chưa (làm lại việc chỉ được làm một lần thì bị từ chối, thường là `ALREADY_ACTED`, Phù thủy dùng lại bình đã dùng thì `NO_POTION`; `WOLF_VOTE` vẫn đổi được, và Sói thấy phiếu hiện tại của mình trong khối);
 - những người Bảo vệ đã chọn (kể cả đêm trước);
 - Phù thủy đã cứu hay đầu độc ai;
-- kết quả các lần đề cử, treo/tha đã qua và nguyên nhân chết.
+- kết quả các lần đề cử, treo/tha đã qua và nguyên nhân chết;
+- chat và các sự kiện khác đã lỡ trong lúc vắng mặt (server không phát lại).
 
 ### 4.7 Giới hạn tốc độ
 
-`CHAT`, `WOLF_VOTE` và `HISTORY` dùng **chung một xô token** cho mỗi kết nối: chứa tối đa `RATE_BURST` = 10, hồi `RATE_PER_SEC` = 5 token mỗi giây **thật** (không nhân `WW_TIME_SCALE`). Mỗi lệnh qua được bước này tốn 1 token, kể cả khi sau đó bị từ chối vì lý do khác. Hết token → `ERR|<CMD>|RATE_LIMIT|...`, lệnh không có tác dụng, kết nối không bị ngắt.
+`CHAT`, `WOLF_VOTE` và `HISTORY` dùng **chung một xô token** cho mỗi tài khoản: chứa tối đa `RATE_BURST` = 10, hồi `RATE_PER_SEC` = 5 token mỗi giây **thật** (không nhân `WW_TIME_SCALE`). Mỗi lệnh qua được bước này tốn 1 token, kể cả khi sau đó bị từ chối vì lý do khác. Hết token → `ERR|<CMD>|RATE_LIMIT|...`, lệnh không có tác dụng, kết nối không bị ngắt.
 
 - Xô đi theo **tài khoản**: đăng nhập nơi khác (tiếp quản) thì phiên mới nhận lại xô của phiên cũ; ngắt kết nối hoặc `LOGOUT` rồi đăng nhập lại cũng không được đầy lại (server nhớ xô của `MAX_CLIENTS` = 200 phiên kết thúc gần nhất, trong bộ nhớ). Xô chỉ hồi theo thời gian.
 - Vị trí trong thứ tự kiểm tra (sau `BAD_FIELDS`, `AUTH_REQUIRED`): `CHAT` và `HISTORY` kiểm tra hạn mức trước mọi kiểm tra riêng; `WOLF_VOTE` kiểm tra sau `NOT_IN_GAME` (người không ở trong ván không tốn token) và trước `BAD_TARGET`.

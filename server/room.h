@@ -60,9 +60,10 @@ RoomErr room_kick(const char *owner, const char *target);
 /* Kiem tra user la chu phong WAITING (NOT_IN_ROOM/NOT_OWNER+ACCESS_DENIED/ROOM_PLAYING); cmd chi de log. */
 RoomErr room_owner_check(const char *user, const char *cmd);
 
-/* LOGOUT / mat ket noi: roi phong (DISCONNECTED), huy yeu cau va loi moi cua user. */
+/* LOGOUT, mat ket noi ngoai van, het han giu cho, van ket thuc khi dang mat ket noi (rot
+ * giua van thi khong goi): roi phong (DISCONNECTED), huy yeu cau va loi moi cua user. */
 void room_user_gone(const char *user);
-/* Phien tiep quan: gui lai ROOM_INFO, JOIN_REQ (neu chu), INVITED. */
+/* Phien moi (tiep quan hoac ket noi lai): gui lai ROOM_INFO, JOIN_REQ (neu chu), INVITED. */
 void room_resend(const char *user);
 
 long long room_next_deadline(void);           /* han som nhat; -1 neu khong co */

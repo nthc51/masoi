@@ -31,14 +31,14 @@ def phase_secs(name):
 
 
 class Fresh:
-    def __init__(self, path, seed):
-        self.path, self.seed = path, seed
+    def __init__(self, path, seed, env=None):
+        self.path, self.seed, self.env = path, seed, env or ENV
 
     def __enter__(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.makedirs(os.path.join(self.tmp.name, "data"))
         shutil.copy(self.seed, os.path.join(self.tmp.name, "data", "accounts.txt"))
-        self.srv = Server(self.path, self.tmp.name, ENV)
+        self.srv = Server(self.path, self.tmp.name, self.env)
         return self.srv
 
     def __exit__(self, et, ev, tb):
@@ -953,7 +953,8 @@ TESTS = [t_start_errors, t_start_events, t_start_cancels_invite, t_phases_on_tim
 
 
 def run_suite(title, tests):
-    """Moi test 1 server rieng, 12 tai khoan seed 1 lan. Tra ma thoat."""
+    """Moi test 1 server rieng, 12 tai khoan seed 1 lan. Tra ma thoat.
+    Test co thuoc tinh env thi server cua no chay voi env do."""
     if len(sys.argv) != 2:
         print("usage: %s.py <server>" % title)
         return 2
@@ -965,7 +966,7 @@ def run_suite(title, tests):
         for t in tests:
             name = "test_" + t.__name__[2:]
             try:
-                with Fresh(path, seed) as srv:
+                with Fresh(path, seed, getattr(t, "env", None)) as srv:
                     t(srv)
                 passed += 1
                 print("PASS %s" % name)

@@ -20,11 +20,12 @@ int  flow_room_playing(int room_id);               /* 1 neu phong co van dang ch
  * Neu van ket thuc vi lan roi nay, phan ket thuc (PHASE ENDED, GAME_END, diem,
  * ROOM_INFO) chay o luot timer_run ke tiep, tuc la sau khi user da ra khoi phong. */
 void flow_quit(const char *user);
-/* Mat ket noi giua van: giu cho T_RECONNECT giay, bao PLAYER_DC. 1: da giu cho (nguoi
- * goi KHONG roi phong); 0: khong o van, hoac khong dat duoc hen gio (coi nhu roi van). */
+/* Mat ket noi giua van: giu cho T_RECONNECT giay, bao PLAYER_DC (muon hon neu rot
+ * qua nhieu lan: DC_NOTICE_*). 1: da giu cho (nguoi goi KHONG roi phong);
+ * 0: khong o van, hoac khong dat duoc hen gio (coi nhu roi van). */
 int  flow_hold(const char *user);
-/* Phien moi cua nguoi trong van: huy han giu cho, bao PLAYER_BACK cho nguoi khac.
- * Khong lam gi neu khong dang giu cho (vd tiep quan). */
+/* Phien moi cua nguoi trong van: huy han giu cho, bao PLAYER_BACK cho nguoi khac
+ * (neu ho da nhan PLAYER_DC). Khong lam gi neu khong dang giu cho (vd tiep quan). */
 void flow_back(const char *user);
 /* Gui khoi RESYNC (trang thai van) cho phien hien tai cua user; khong o van: khong lam gi. */
 void flow_resync(const char *user);

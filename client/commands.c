@@ -9,6 +9,7 @@
 
 static const char HELP_TEXT[] =
     "Lenh: /ping  /raw <dong giao thuc>  /help  /exit (thoat)\n"
+    "      /exit giua van: giu cho 90 giay, qua han tinh la thua\n"
     "Tai khoan: /register <ten> <mk>  /login <ten> <mk>  /logout\n"
     "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online  /history\n"
     "Phong: /rooms  /create <ten phong>  /info  /roles  /leave\n"

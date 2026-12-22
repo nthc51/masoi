@@ -234,10 +234,11 @@ def t_reconnect_flood(srv):
     all_phase(bots, "DISCUSS", 1)
     text = "rf " + "z" * 1000
     ok = rounds = 0
+    log = DcLog(srv, "bob")
     t0 = time.monotonic()
     while rounds < 40 and time.monotonic() - t0 < T["DISCUSS"] * SCALE * 0.5:
         bots["bob"].close()
-        until_eq(bots["ann"], "EVT|PLAYER_DC|bob")      # chac chan la ket noi lai
+        log.wait_one()                                  # chac chan la ket noi lai
         bots["bob"] = login(srv, "bob")
         got, refused = flood(bots["bob"], "CHAT|" + text, 10)
         eq(got + refused, 10)
@@ -263,11 +264,12 @@ def t_reconnect_log_cap(srv):
     eq(reply(b, "REGISTER|%s|secret1" % x), "OK|REGISTER|" + x)
     b.close()
     bots, roles = make_game(srv, ["ann", "cid", "dan", "eve", x])
+    log = DcLog(srv, x)
     for _ in range(850):
         bots[x].close()
-        until_eq(bots["ann"], "EVT|PLAYER_DC|" + x)
+        log.wait_one()
         bots[x] = login(srv, x)
-        until_eq(bots["ann"], "EVT|PLAYER_BACK|" + x)
+    eq(count_log(srv, r"\[%s\] PLAYER_BACK room=1$" % x), 850)
     w = who(roles, "WOLF")[0]
     eq(reply(bots[w], "QUIT_GAME"), "OK|QUIT_GAME")
     path = os.path.join(srv.cwd, "logs", "games", "game_1.log")
@@ -306,6 +308,154 @@ def t_keepalive(srv):
         expect(time.monotonic() < deadline, "timer = %r" % got)
         time.sleep(0.05)
     b.close()
+
+
+# ---- gioi han thong bao rot/vao lai (DC_NOTICE_BURST, DC_NOTICE_SEC) ----
+BURST, NOTICE_SEC = 5, 5     # giay that, khong nhan scale
+LONG_HOLD = {"WW_TIME_SCALE": str(0.2 * SLOW)}     # giu cho 18 s * SLOW > NOTICE_SEC
+
+
+class DcLog:
+    """Cho server.log ghi them PLAYER_DC cua user (doc tiep tu cho da doc): cach biet
+    server da xu ly lan rot ma khong can thong bao."""
+
+    def __init__(self, srv, user):
+        self.path = os.path.join(srv.cwd, "logs", "server.log")
+        self.want = ("[%s] PLAYER_DC room=1\n" % user).encode()
+        self.buf = b""
+        self.pos = os.path.getsize(self.path)
+
+    def wait_one(self):
+        deadline = time.monotonic() + 3 * SLOW
+        while self.want not in self.buf:
+            expect(time.monotonic() < deadline, "server.log thieu PLAYER_DC")
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                more = f.read()
+            self.pos += len(more)
+            self.buf += more
+            if not more:
+                time.sleep(0.001)
+        self.buf = self.buf.split(self.want, 1)[1]
+
+
+def drop_quiet(srv, bots, name):
+    """Nhu drop nhung khong cho PLAYER_DC (co the bi hoan). Tra luc dong."""
+    log = DcLog(srv, name)
+    t = time.monotonic()
+    bots[name].close()
+    log.wait_one()
+    return t
+
+
+def spend_budget(srv, bots, name):
+    """Dung het han muc bao rot cua name (name dang co mat). Tra luc rot dau tien:
+    token ke tiep co sau do NOTICE_SEC giay."""
+    t0 = time.monotonic()
+    for _ in range(BURST):
+        drop(bots, name)
+        back(srv, bots, name)
+    expect(time.monotonic() - t0 < NOTICE_SEC - 1.5, "may cham, het y nghia cua test")
+    return t0
+
+
+def notices(bot, name):
+    """Chuoi thong bao ve name ma bot da nhan, vd ["DC", "BACK"]."""
+    return [l.split("|")[1][len("PLAYER_"):] for l in bot.hist
+            if l in ("EVT|PLAYER_DC|" + name, "EVT|PLAYER_BACK|" + name)]
+
+
+def t_notice_flood(srv):
+    """Rot/vao lai lien tuc: nguoi khac chi nhan it thong bao, DC/BACK luon xen ke."""
+    bots, _ = make_game(srv, FIVE)
+    log = DcLog(srv, "bob")
+    t0 = time.monotonic()
+    for _ in range(120):
+        bots["bob"].close()
+        log.wait_one()
+        bots["bob"] = login(srv, "bob")
+    for b in others(bots, "bob").values():
+        drain(b, 0.2)
+    elapsed = time.monotonic() - t0
+    for n, b in others(bots, "bob").items():
+        got = notices(b, "bob")
+        expect(BURST <= got.count("DC") <= BURST + elapsed / NOTICE_SEC + 1,
+               "%s nhan %d PLAYER_DC trong %.2fs" % (n, got.count("DC"), elapsed))
+        eq(got, ["DC", "BACK"] * (len(got) // 2))       # dong cuoi la BACK: bob dang co mat
+    eq(count_log(srv, r"\[bob\] PLAYER_DC room=1$"), 120)
+    eq(count_log(srv, r"\[bob\] PLAYER_BACK room=1$"), 120)
+    close_all(bots)
+
+
+def t_notice_late(srv):
+    """Het han muc roi rot luon: PLAYER_DC toi muon, tu no toi, va chi 1 lan."""
+    bots, _ = make_game(srv, FIVE)
+    t0 = spend_budget(srv, bots, "bob")
+    drop_quiet(srv, bots, "bob")            # hen gio cua lan rot nay phai bi huy khi quay lai
+    bots["bob"] = login(srv, "bob")
+    t1 = drop_quiet(srv, bots, "bob")
+    here = others(bots, "bob")
+    for b in here.values():
+        drain(b, 0.1)
+        eq(notices(b, "bob"), ["DC", "BACK"] * BURST)
+    for b in here.values():
+        until_eq(b, "EVT|PLAYER_DC|bob", NOTICE_SEC + 1)
+    now = time.monotonic()
+    expect(now - t0 >= NOTICE_SEC - 0.05 and now - t1 <= NOTICE_SEC + SLOW,
+           "PLAYER_DC sau %.2fs" % (now - t1))
+    read_until_time(here, t0 + 2 * NOTICE_SEC + 0.5 * SLOW)     # van vang: khong bao lai
+    back(srv, bots, "bob")
+    for b in here.values():
+        drain(b, 0.1)
+        eq(notices(b, "bob"), ["DC", "BACK"] * (BURST + 1))
+        eq(seen(b, "EVT|DEATH|"), [])
+    close_all(bots)
+
+
+def t_notice_cancel(srv):
+    """Quay lai khi PLAYER_DC con bi hoan: khong DC, khong BACK, ke ca ve sau."""
+    bots, _ = make_game(srv, FIVE)
+    t0 = spend_budget(srv, bots, "bob")
+    drop_quiet(srv, bots, "bob")
+    bots["bob"] = login(srv, "bob")
+    read_until_time(bots, t0 + NOTICE_SEC + 0.5 * SLOW)
+    for b in others(bots, "bob").values():
+        eq(notices(b, "bob"), ["DC", "BACK"] * BURST)
+    drop(bots, "bob")                                   # da co lai 1 token: bao ngay
+    close_all(bots)
+
+
+def t_notice_resync(srv):
+    """ON/OFF trong RESYNC = dieu nguoi khac da duoc bao, khop voi cac dong DC sau do."""
+    bots, _ = make_game(srv, FIVE)
+    spend_budget(srv, bots, "bob")
+    drop_quiet(srv, bots, "bob")
+    here = others(bots, "bob")
+    eq(rejoin(srv, here, "cid")[0], head(FIVE))
+    until_eq(here["cid"], "EVT|PLAYER_DC|bob", NOTICE_SEC + 1)
+    eq(rejoin(srv, here, "cid")[0], head(FIVE, off=("bob",)))
+    close_all(here)
+
+
+def t_notice_game_end(srv):
+    """Van ket thuc khi PLAYER_DC con bi hoan: hen gio bi huy, server khong dung vao van cu."""
+    bots, roles = make_game(srv, FIVE)
+    w, _, _, v, _ = five_roles(roles)
+    t0 = spend_budget(srv, bots, v)
+    drop_quiet(srv, bots, v)
+    eq(reply(bots[w], "QUIT_GAME"), "OK|QUIT_GAME")
+    here = others(bots, v, w)
+    for b in here.values():
+        until_eq(b, "EVT|ROOM_LEAVE|%s|DISCONNECTED" % v)
+    read_until_time(here, t0 + NOTICE_SEC + 0.5 * SLOW)
+    for b in here.values():
+        eq(notices(b, v), ["DC", "BACK"] * BURST)
+        eq(reply(b, "PING"), "OK|PING|PONG")
+    close_all(bots)
+
+
+for _t in (t_notice_late, t_notice_cancel, t_notice_resync, t_notice_game_end):
+    _t.env = LONG_HOLD
 
 
 # ---- RESYNC ----
@@ -539,8 +689,9 @@ def t_client_resync(srv):
 
 TESTS = [t_back_in_time, t_flapping, t_everyone_gone, t_end_while_away, t_owner_away,
          t_logout_is_quit, t_phase_waits, t_vote_kept, t_reconnect_flood,
-         t_reconnect_log_cap, t_keepalive, t_resync_seer, t_resync_wolves, t_resync_witch,
-         t_resync_dead_focus, t_resync_no_leak, t_resync_old_votes, t_resync_takeover,
+         t_reconnect_log_cap, t_notice_flood, t_notice_late, t_notice_cancel,
+         t_notice_resync, t_notice_game_end, t_keepalive, t_resync_seer, t_resync_wolves,
+         t_resync_witch, t_resync_dead_focus, t_resync_no_leak, t_resync_old_votes, t_resync_takeover,
          t_no_resync, t_client_resync]
 
 if __name__ == "__main__":

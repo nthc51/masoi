@@ -16,6 +16,10 @@
 #define KEEPALIVE_CNT     3
 #define KEEPALIVE_USER_MS 30000     /* TCP_USER_TIMEOUT: du lieu gui di chua duoc xac nhan */
 
+/* Bao rot mang (PLAYER_DC) cua moi ghe: bao lien toi da BURST lan, roi moi SEC giay that 1 lan */
+#define DC_NOTICE_BURST   5
+#define DC_NOTICE_SEC     5
+
 /* Van choi */
 #define MIN_PLAYERS   5
 #define MAX_PLAYERS   12

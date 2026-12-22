@@ -29,7 +29,14 @@
 typedef struct { int idx, night; char *line; } Priv;   /* dong rieng da gui, cho RESYNC */
 
 typedef struct Flow Flow;
-typedef struct { Flow *f; int idx, timer; } Hold;   /* timer = 0: khong giu cho */
+typedef struct {
+    Flow     *f;
+    int       idx;
+    int       timer;       /* han giu cho; 0 = khong giu cho */
+    int       told_off;    /* 1 = nguoi khac da nhan PLAYER_DC, chua nhan PLAYER_BACK */
+    int       notice;      /* hen gio gui PLAYER_DC bi hoan; 0 = khong co */
+    long long full_at;     /* luc han muc bao rot day lai, ms don dieu; da qua = dang day */
+} Hold;
 
 struct Flow {
     int       used, room_id, game_id;
@@ -42,7 +49,7 @@ struct Flow {
     int       left[MAX_PLAYERS];  /* 1 = da roi van (khong nhan tin nua) */
     Priv     *priv;
     int       npriv, cappriv;
-    Hold      hold[MAX_PLAYERS];  /* ghe dang mat ket noi: han giu cho */
+    Hold      hold[MAX_PLAYERS];  /* moi ghe: giu cho va thong bao mat ket noi */
 };
 
 static Flow g_flows[MAX_GAMES];
@@ -117,9 +124,18 @@ static void cancel_hold(Flow *f, int i)
     f->hold[i].timer = 0;
 }
 
+static void cancel_notice(Flow *f, int i)
+{
+    timer_cancel(f->hold[i].notice);
+    f->hold[i].notice = 0;
+}
+
 static void free_flow(Flow *f)
 {
-    for (int i = 0; i < MAX_PLAYERS; i++) cancel_hold(f, i);
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        cancel_hold(f, i);
+        cancel_notice(f, i);
+    }
     timer_cancel(f->timer);
     timer_cancel(f->end_timer);
     for (int i = 0; i < f->npriv; i++) free(f->priv[i].line);
@@ -596,6 +612,7 @@ void flow_quit(const char *user)
     int rid = f->room_id;
     int was = g_quitting;          /* flow_quit long nhau (send -> net_close -> on_end) */
     cancel_hold(f, idx);
+    cancel_notice(f, idx);
     f->left[idx] = 1;              /* tu day khong nhan tin cua van */
     g_quitting = 1;
     game_quit(&f->g, idx, &rep);
@@ -627,10 +644,37 @@ static void on_hold_timer(void *arg, long long now)
     room_user_gone(user);
 }
 
+static void on_notice_timer(void *arg, long long now);
+
+/* Bao PLAYER_DC, ton 1 token; het token thi hen toi luc co token ke tiep. */
+static void tell_off(Hold *h, long long now)
+{
+    const long long token = DC_NOTICE_SEC * 1000LL;
+    long long next = h->full_at - (DC_NOTICE_BURST - 1) * token;   /* luc co token */
+    char line[64];
+    if (now < next) {
+        h->notice = timer_add(next, on_notice_timer, h);
+        if (h->notice == 0) flog(NULL, "ERROR", "khong dat duoc hen gio bao rot mang");
+        return;
+    }
+    h->full_at = (h->full_at > now ? h->full_at : now) + token;
+    h->told_off = 1;
+    snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_DC, pname(h->f, h->idx));
+    send_all(h->f, line);
+}
+
+static void on_notice_timer(void *arg, long long now)
+{
+    Hold *h = arg;
+    h->notice = 0;
+    if (h->f->g.phase == PHASE_ENDED || h->f->left[h->idx] ||
+        session_find(pname(h->f, h->idx)) >= 0) return;
+    tell_off(h, now);
+}
+
 int flow_hold(const char *user)
 {
     int idx;
-    char line[64];
     Flow *f = find_user_flow(user, &idx);
     if (f == NULL) return 0;
     Hold *h = &f->hold[idx];
@@ -642,8 +686,7 @@ int flow_hold(const char *user)
     if (h->timer == 0) return 0;
     if (held) return 1;
     gamelog_vote(&f->log, "%s mat ket noi", pname(f, idx));
-    snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_DC, pname(f, idx));
-    send_all(f, line);
+    tell_off(h, util_now_ms());
     return 1;
 }
 
@@ -654,11 +697,17 @@ void flow_back(const char *user)
     Flow *f = find_user_flow(user, &idx);
     /* phien moi co the da bi ngat ngay luc gui ROOM_INFO: van giu cho */
     if (f == NULL || f->hold[idx].timer == 0 || session_find(user) < 0) return;
+    Hold *h = &f->hold[idx];
+    int told = h->told_off;
     cancel_hold(f, idx);
+    cancel_notice(f, idx);
+    h->told_off = 0;
     gamelog_vote(&f->log, "%s ket noi lai", pname(f, idx));
     flog(user, "PLAYER_BACK", "room=%d", f->room_id);
+    if (!told) return;   /* PLAYER_DC bi hoan, chua ai biet da rot */
     snprintf(line, sizeof line, "EVT|%s|%s", EV_PLAYER_BACK, pname(f, idx));
-    for (int i = 0; i < f->g.n; i++)
+    /* told_off lai = 1: lan gui long lam user rot tiep, moi nguoi da nhan DC moi */
+    for (int i = 0; i < f->g.n && !h->told_off; i++)
         if (i != idx) send_to(f, i, line);
 }
 
@@ -695,8 +744,17 @@ static int focus_of(const Flow *f)
     }
 }
 
+/* ON/OFF cua ghe i trong khoi gui cho idx: dieu nguoi khac da duoc bao, de khop voi
+ * PLAYER_DC/BACK sau do. Nguoi da roi van: co phien hay khong. */
+static int shown_on(const Flow *f, int i, int idx)
+{
+    if (i == idx) return 1;
+    if (f->left[i]) return session_find(pname(f, i)) >= 0;
+    return !f->hold[i].told_off;
+}
+
 /* Danh sach nguoi choi; vai chi co khi da chet (da lat). */
-static void resync_players(const Flow *f, Block *b)
+static void resync_players(const Flow *f, int idx, Block *b)
 {
     char line[MAX_LINE];
     int focus = focus_of(f);
@@ -707,7 +765,7 @@ static void resync_players(const Flow *f, Block *b)
         m += (size_t)snprintf(line + m, sizeof line - m, "%s%s:%s:%s:%s", i ? "," : "",
                               p->name, p->alive ? VAL_ALIVE : VAL_DEAD,
                               p->alive ? "-" : game_role_name(p->role),
-                              session_find(p->name) >= 0 ? VAL_ON : VAL_OFF);
+                              shown_on(f, i, idx) ? VAL_ON : VAL_OFF);
     }
     block_add(b, line);
 }
@@ -748,7 +806,7 @@ void flow_resync(const char *user)
     const Flow *f = find_user_flow(user, &idx);
     if (f == NULL || cid < 0) return;
     Block b = { NULL, 0, 0, 0 };
-    resync_players(f, &b);
+    resync_players(f, idx, &b);
     resync_private(f, idx, &b);
     phase_line(f, f->phase_end - util_now_ms(), line, sizeof line);
     block_add(&b, line);
