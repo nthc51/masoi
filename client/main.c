@@ -19,6 +19,7 @@
 #include "commands.h"
 #include "filerecv.h"
 #include "game_view.h"
+#include "history.h"
 #include "online.h"
 #include "ui.h"
 
@@ -129,10 +130,13 @@ static int on_sock_line(void *ctx, char *line, int too_long)
     /* dung lb_feed: byte sau FILE_BEGIN khong duoc tach dong */
     if (file_line(c, line)) return 1;
     char msg[ONLINE_MAX_NAMES * 24 + 64];
+    char hist[HISTORY_TEXT_MAX];
     int done = 0;
     gv_feed(&c->view, line, util_now_ms());
     if (online_feed(&c->online, line, msg, sizeof msg, &done)) {
         if (done) ui_info("%s", msg);       /* ONLINE: chi in dong tong hop */
+    } else if (history_format(line, hist, sizeof hist)) {
+        ui_info("%s", hist);
     } else {
         ui_show_line(line);
     }

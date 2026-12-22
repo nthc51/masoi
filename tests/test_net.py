@@ -262,6 +262,19 @@ def test_client_room_smoke(srv):
         expect(any(want in l for l in lines), "thieu %s: %r" % (want, out))
 
 
+def test_client_history_smoke(srv):
+    """Buoc 8: /history cua tai khoan moi in thanh chu, khong in dong tho."""
+    r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
+                       input=b"/register hs_c secret1\n/login hs_c secret1\n"
+                             b"/history\n/exit\n",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=5 * SLOW)
+    out = strip_ansi(r.stdout)
+    expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
+    expect("Chua co van nao" in out.splitlines(), "thieu Chua co van nao: %r" % out)
+    expect("OK|HISTORY|" not in out, "in tho OK|HISTORY: %r" % out)
+
+
 def test_client_game_cmds_smoke(srv):
     """/quit ngoai van -> server tra ERR, client van chay; /exit -> thoat 0."""
     r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
@@ -608,6 +621,7 @@ TESTS = [
     test_client_account_smoke,
     test_client_room_smoke,
     test_client_game_cmds_smoke,
+    test_client_history_smoke,
     test_client_game_view,
     test_client_recv_file,
     test_client_recv_file_lost,

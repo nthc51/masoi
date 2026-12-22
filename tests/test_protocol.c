@@ -2,11 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "../client/commands.h"
 #include "../client/game_view.h"
+#include "../client/history.h"
 #include "../client/online.h"
 #include "../client/ui.h"
 #include "../common/util.h"
@@ -657,6 +659,149 @@ static void test_gv_tick(void)
     CHECK(gv_tick(&v, 500000, out, sizeof out) == 0 && gv_poll_timeout(&v, 500000) == -1);
 }
 
+/* ---- client/history.c (Buoc 8) ---- */
+static void test_history_format(void)
+{
+    char out[HISTORY_TEXT_MAX];
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    CHECK(history_format("OK|HISTORY|2|2:1797925502:VILLAGE:SEER:WIN:+3,"
+                         "1:1797925439:WOLVES:VILLAGER:LOSE:0", out, sizeof out) == 1);
+    CHECK(strcmp(out, "Lich su 2 van gan nhat:\n"
+                      "  #2  2026-12-22 07:45  thang: VILLAGE  vai: SEER  WIN  +3\n"
+                      "  #1  2026-12-22 07:43  thang: WOLVES  vai: VILLAGER  LOSE  0") == 0);
+    CHECK(history_format("OK|HISTORY|0|", out, sizeof out) == 1);
+    CHECK(strcmp(out, "Chua co van nao") == 0);
+    /* ky tu dieu khien khong duoc toi terminal */
+    CHECK(history_format("OK|HISTORY|1|1:0:VIL\x1bLAGE:SE\rER:WIN:+3", out, sizeof out) == 1);
+    CHECK(strchr(out, '\x1b') == NULL && strchr(out, '\r') == NULL);
+    CHECK(strstr(out, "thang: VIL?LAGE  vai: SE?ER") != NULL);
+    unsetenv("TZ");
+    tzset();
+}
+
+static void test_history_bad(void)
+{
+    static const char *const bad[] = {
+        "", "OK", "OK|HISTORY", "OK|HISTORY|", "OK|HISTORY|1", "OK|HISTORY|0",
+        "OK|HISTORY|1|", "OK|HISTORY|x|", "OK|HISTORY||", "OK|HISTORY|-1|",
+        "OK|HISTORY|2|1:0:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|0|1:0:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:0:VILLAGE:SEER:WIN:+3,2:0:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:0:VILLAGE:SEER:WIN:+3,",
+        "OK|HISTORY|1|1:0:VILLAGE:SEER:WIN",
+        "OK|HISTORY|1|1:0:VILLAGE:SEER:WIN:+3:x",
+        "OK|HISTORY|1|1:0:VILLAGE::WIN:+3",
+        "OK|HISTORY|1|x:0:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:abc:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:99999999999999999999:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:9223372036854775807:VILLAGE:SEER:WIN:+3",
+        "OK|HISTORY|1|1:0:VILLAGE:SEER:WIN:+3|x",
+        "ERR|HISTORY|RATE_LIMIT|Gui qua nhanh", "OK|PROFILE|ann|0|0|0|0",
+        "EVT|CHAT|ROOM|ann|OK|HISTORY|0|",
+    };
+    char out[HISTORY_TEXT_MAX];
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        int r = history_format(bad[i], out, sizeof out);
+        if (r != 0) printf("  history nhan dong: %s\n", bad[i]);
+        CHECK(r == 0);
+    }
+    /* out nho: tra 0, khong ghi qua bien (valgrind kiem tra) */
+    static const size_t small[] = { 0, 1, 8, 30, 60 };
+    for (size_t i = 0; i < sizeof small / sizeof small[0]; i++) {
+        char *p = malloc(small[i] ? small[i] : 1);
+        CHECK(p != NULL);
+        if (p == NULL) continue;
+        CHECK(history_format("OK|HISTORY|1|1:0:VILLAGE:SEER:WIN:+3", p, small[i]) == 0);
+        free(p);
+    }
+}
+
+static void test_history_longest(void)
+{
+    char line[MAX_LINE], out[HISTORY_TEXT_MAX];
+    size_t m = (size_t)snprintf(line, sizeof line, "OK|HISTORY|%d|", HISTORY_SIZE);
+    for (int i = 0; i < HISTORY_SIZE; i++)
+        m += (size_t)snprintf(line + m, sizeof line - m,
+                              "%s4294967295:9999999999:VILLAGE:VILLAGER:LOSE:+999999",
+                              i ? "," : "");
+    CHECK(history_format(line, out, sizeof out) == 1);
+    CHECK(strstr(out, "Lich su 10 van gan nhat:") == out);
+    CHECK(strlen(out) > 700 && strcmp(out + strlen(out) - 13, "LOSE  +999999") == 0);
+}
+
+/* ---- nguoi tren gian trong /status (Buoc 8) ---- */
+static void test_gv_focus(void)
+{
+    GameView v;
+    char out[1024];
+    gv_init(&v);
+    gv_feed(&v, "EVT|GAME_START|7|5|ann,bob,cid,dan,eve", 0);
+    gv_feed(&v, "EVT|ROLE|WOLF|ann,bob", 0);
+    gv_feed(&v, "EVT|PHASE|NOMINATE|1|30", 0);
+    gv_feed(&v, "EVT|NOMINATE_RESULT|cid|ann:cid,bob:cid", 0);
+    gv_feed(&v, "EVT|PHASE|DEFENSE|1|30", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strcmp(out, "Pha DEFENSE (ngay 1), con 30 s. Vai: WOLF (Soi: ann,bob). "
+                      "Tren gian: cid. Song: ann, bob, cid, dan, eve. Chet: -") == 0);
+    gv_feed(&v, "EVT|PHASE|FINAL_VOTE|1|20", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strstr(out, "). Tren gian: cid. Song:") != NULL);
+    gv_feed(&v, "EVT|FINAL_RESULT|cid|1|2|SPARED|ann:HANG", 0);
+    gv_feed(&v, "EVT|PHASE|NIGHT|2|60", 0);
+    CHECK(v.focus[0] == '\0');
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strstr(out, "Tren gian") == NULL);
+    /* khong ai len gian */
+    gv_feed(&v, "EVT|NOMINATE_RESULT|-|", 0);
+    gv_feed(&v, "EVT|PHASE|DEFENSE|2|30", 0);
+    CHECK(v.focus[0] == '\0');
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strstr(out, "Tren gian") == NULL);
+    /* dong thieu truong khong lam hong */
+    gv_feed(&v, "EVT|NOMINATE_RESULT", 0);
+    CHECK(v.focus[0] == '\0');
+
+    /* van ket thuc */
+    static const char *const end[] = { "EVT|PHASE|ENDED|2|0", "EVT|GAME_END|WOLVES",
+                                       "OK|QUIT_GAME" };
+    for (int i = 0; i < 3; i++) {
+        gv_feed(&v, "EVT|NOMINATE_RESULT|dan|ann:dan", 0);
+        gv_feed(&v, "EVT|PHASE|DEFENSE|2|30", 0);
+        CHECK(strcmp(v.focus, "dan") == 0);
+        gv_feed(&v, end[i], 0);
+        CHECK(v.focus[0] == '\0');
+    }
+}
+
+/* RESYNC: tam diem den truoc dong PHASE cho biet pha */
+static void test_gv_focus_resync(void)
+{
+    static const struct { const char *focus, *phase; int shown; } c[] = {
+        { "bob", "DEFENSE", 1 }, { "bob", "FINAL_VOTE", 1 }, { "bob", "HUNTER", 0 },
+        { "-", "DEFENSE", 0 }, { "-", "NIGHT", 0 },
+    };
+    GameView v;
+    char out[1024], line[256];
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        gv_init(&v);
+        snprintf(line, sizeof line, "EVT|RESYNC|3|3|%s|ann:ALIVE:-:ON,bob:ALIVE:-:ON,"
+                                    "cid:ALIVE:-:ON", c[i].focus);
+        gv_feed(&v, line, 0);
+        gv_feed(&v, "EVT|ROLE|SEER|-", 0);
+        snprintf(line, sizeof line, "EVT|PHASE|%s|1|8", c[i].phase);
+        gv_feed(&v, line, 0);
+        gv_status(&v, 0, out, sizeof out);
+        CHECK((strstr(out, "Vai: SEER. Tren gian: bob. Song:") != NULL) == c[i].shown);
+        CHECK((strstr(out, "Tren gian") != NULL) == c[i].shown);
+    }
+    /* ten la tu mang: khong dua ky tu dieu khien ra terminal */
+    gv_feed(&v, "EVT|NOMINATE_RESULT|b\x1bob|", 0);
+    gv_feed(&v, "EVT|PHASE|DEFENSE|1|8", 0);
+    gv_status(&v, 0, out, sizeof out);
+    CHECK(strchr(out, '\x1b') == NULL && strstr(out, "Tren gian: b?ob.") != NULL);
+}
+
 static void test_vote_by_phase(void)
 {
     char out[MAX_LINE + 1];
@@ -723,6 +868,11 @@ int main(void)
     test_gv_tick();
     test_vote_by_phase();
     test_ui_colors();
+    test_history_format();
+    test_history_bad();
+    test_history_longest();
+    test_gv_focus();
+    test_gv_focus_resync();
 
     printf("test_protocol: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;

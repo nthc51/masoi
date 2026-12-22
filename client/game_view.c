@@ -33,6 +33,22 @@ static void on_start(GameView *v, const char *list)
     }
 }
 
+/* Pha co nguoi tren gian. */
+static int has_nominee(const GameView *v)
+{
+    return strcmp(v->phase, proto_phase_name(PHASE_DEFENSE)) == 0
+        || strcmp(v->phase, proto_phase_name(PHASE_FINAL_VOTE)) == 0;
+}
+
+/* Nguoi tren gian (hoac tho san trong RESYNC); "-" = khong co. Ten in ra terminal
+ * nen loc ky tu dieu khien. */
+static void set_focus(GameView *v, const char *user)
+{
+    snprintf(v->focus, sizeof v->focus, "%s", strcmp(user, "-") == 0 ? "" : user);
+    for (char *p = v->focus; *p != '\0'; p++)
+        if ((unsigned char)*p < 0x20 || *p == 0x7f) *p = '?';
+}
+
 /* EVT|PHASE|<pha>|<ngay>|<giay>. Moc >= do dai pha thi khong nhac. */
 static void on_phase(GameView *v, const char *phase, const char *day,
                      const char *secs, long long now_ms)
@@ -40,6 +56,7 @@ static void on_phase(GameView *v, const char *phase, const char *day,
     long s = strtol(secs, NULL, 10);
     if (strcmp(phase, proto_phase_name(PHASE_ENDED)) == 0) phase = "";
     snprintf(v->phase, sizeof v->phase, "%s", phase);
+    if (!has_nominee(v)) v->focus[0] = '\0';
     v->day = (int)strtol(day, NULL, 10);
     v->deadline_ms = now_ms + (long long)s * 1000;
     v->reminded = 0;
@@ -105,6 +122,9 @@ void gv_feed(GameView *v, const char *line, long long now_ms)
         set_flag(v, v->dead, f[2], 1);
     } else if (strcmp(ev, EV_RESYNC) == 0 && n >= 6) {
         on_resync(v, f[5]);
+        set_focus(v, f[4]);             /* sau on_resync: ham do xoa view */
+    } else if (strcmp(ev, EV_NOMINATE_RESULT) == 0 && n >= 3) {
+        set_focus(v, f[2]);             /* den truoc dong PHASE|DEFENSE */
     } else if (strcmp(ev, EV_PLAYER_DC) == 0 && n >= 3) {
         set_flag(v, v->off, f[2], 1);
     } else if (strcmp(ev, EV_PLAYER_BACK) == 0 && n >= 3) {
@@ -143,10 +163,12 @@ int gv_status(const GameView *v, long long now_ms, char *out, size_t outsz)
     char gone[sizeof alive];
     join_names(v, 0, alive, sizeof alive);
     join_names(v, 1, gone, sizeof gone);
-    snprintf(out, outsz, "Pha %s (ngay %d), con %lld s. Vai: %s%s%s%s. Song: %s. Chet: %s",
+    int stand = v->focus[0] != '\0' && has_nominee(v);
+    snprintf(out, outsz, "Pha %s (ngay %d), con %lld s. Vai: %s%s%s%s.%s%s%s Song: %s. Chet: %s",
              v->phase[0] ? v->phase : "-", v->day, (left + 999) / 1000,
              v->role[0] ? v->role : "?",
              v->mates[0] ? " (Soi: " : "", v->mates, v->mates[0] ? ")" : "",
+             stand ? " Tren gian: " : "", stand ? v->focus : "", stand ? "." : "",
              alive, gone);
     return 1;
 }
