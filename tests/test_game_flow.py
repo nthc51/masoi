@@ -139,18 +139,23 @@ def count_log(srv, pat):
     return sum(1 for l in srv.log_lines() if re.search(pat, l))
 
 
+def invite_in(a, owner, bot, name, rid, rname="G"):
+    """Chu phong owner (bot a) moi name, name nhan loi."""
+    send(a, "INVITE|" + name)
+    expect_lines(a, ["OK|INVITE|" + name])
+    expect_lines(bot, ["EVT|INVITED|%d|%s|%s" % (rid, rname, owner)])
+    send(bot, "INVITE_ACCEPT|%d" % rid)
+    expect_lines(bot, ["OK|INVITE_ACCEPT|%d" % rid])
+    expect_lines(a, ["EVT|ROOM_JOIN|" + name])
+
+
 def room_with(srv, names, rid=1, rname="G"):
     """names[0] tao phong rid, moi tung nguoi con lai vao. Tra dict ten -> Bot."""
     bots = {n: login(srv, n) for n in names}
     a = bots[names[0]]
     eq(cmd(a, "ROOM_CREATE|" + rname), "OK|ROOM_CREATE|%d|%s" % (rid, rname))
     for n in names[1:]:
-        send(a, "INVITE|" + n)
-        expect_lines(a, ["OK|INVITE|" + n])
-        expect_lines(bots[n], ["EVT|INVITED|%d|%s|%s" % (rid, rname, names[0])])
-        send(bots[n], "INVITE_ACCEPT|%d" % rid)
-        expect_lines(bots[n], ["OK|INVITE_ACCEPT|%d" % rid])
-        expect_lines(a, ["EVT|ROOM_JOIN|" + n])
+        invite_in(a, names[0], bots[n], n, rid, rname)
     for b in bots.values():
         drain(b, 0.1)
     return bots
@@ -264,6 +269,7 @@ def check_no_leak(bots, roles):
             where = "%s (%s) nhan %r" % (n, role, l)
             if kind == "EVT|GAME_END":
                 ended = True
+                continue   # ben thang IDIOT trung ten vai
             if kind in ("EVT|FILE_BEGIN", "EVT|FILE_END"):   # log van co vai moi nguoi
                 expect(ended, "gui log van truoc GAME_END: " + where)
                 continue

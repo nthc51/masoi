@@ -91,42 +91,34 @@ $(OBJ)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-test: all
-	./$(BIN)/test_protocol
-	./$(BIN)/test_net_close
-	./$(BIN)/test_account
-	./$(BIN)/test_room
-	./$(BIN)/test_game
-	./$(BIN)/test_session_takeover
-	./$(BIN)/test_timer
-	./$(BIN)/test_gamelog
-	./$(BIN)/test_filerecv
-	python3 tests/test_net.py $(BIN)/server
-	python3 tests/test_session.py $(BIN)/server
-	python3 tests/test_room.py $(BIN)/server
-	python3 tests/test_game_flow.py $(BIN)/server
-	python3 tests/test_gamelog.py $(BIN)/server
-	python3 tests/test_resync.py $(BIN)/server
+# Moi bo test 1 target: run-<ten> (thuong) va vg-<ten> (valgrind), sinh tu 1 danh sach.
+# Khong -j: chay lan luot dung thu tu nay. `make -j4 test`, `make -j4 valgrind`: song song.
+C_SUITES  = $(notdir $(TEST_BINS))
+PY_SUITES = test_net.py test_session.py test_room.py test_game_flow.py test_gamelog.py \
+            test_resync.py test_e2e.py
+SUITES    = $(C_SUITES) $(PY_SUITES)
+# -j: in tron output tung bo mot, khong xen ke (khong anh huong khi chay lan luot)
+MAKEFLAGS += --output-sync=target
+.PHONY: $(SUITES:%=run-%) $(SUITES:%=vg-%)
 
 VG = valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=1 -q
 # client: ma 1 la ket qua hop le (mat ket noi) nen valgrind bao loi bang 99
 VGC = valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 -q
-valgrind: all
-	$(VG) bin/test_protocol
-	$(VG) bin/test_net_close
-	$(VG) bin/test_account
-	$(VG) bin/test_room
-	$(VG) bin/test_game
-	$(VG) bin/test_session_takeover
-	$(VG) bin/test_timer
-	$(VG) bin/test_gamelog
-	$(VG) bin/test_filerecv
-	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_game_flow.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_gamelog.py bin/server
-	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_resync.py bin/server
+
+test: $(SUITES:%=run-%)
+valgrind: $(SUITES:%=vg-%)
+
+$(C_SUITES:%=run-%): run-%: all
+	./$(BIN)/$*
+
+$(PY_SUITES:%=run-%): run-%: all
+	python3 tests/$* $(BIN)/server
+
+$(C_SUITES:%=vg-%): vg-%: all
+	$(VG) $(BIN)/$*
+
+$(PY_SUITES:%=vg-%): vg-%: all
+	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/$* $(BIN)/server
 
 clean:
 	rm -rf $(BIN)
