@@ -10,6 +10,8 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "../common/util.h"
+
 #define LINE_MAX_BYTES 512
 #define SALT_LEN       16
 #define NFIELDS        7
@@ -214,11 +216,8 @@ static int make_setting(char *out, size_t cap)
 {
     unsigned char r[SALT_LEN];
     char salt[SALT_LEN + 1];
-    FILE *f = fopen("/dev/urandom", "rb");
     int i;
-    if (!f) return -1;
-    if (fread(r, 1, sizeof r, f) != sizeof r) { fclose(f); return -1; }
-    fclose(f);
+    if (util_random_bytes(r, sizeof r) != 0) return -1;
     for (i = 0; i < SALT_LEN; i++) salt[i] = SALT_CHARS[r[i] & 63];
     salt[SALT_LEN] = 0;
     snprintf(out, cap, "$6$%s$", salt);
@@ -306,6 +305,23 @@ AccResult acc_chpass(int idx, const char *old_p, const char *new_p)
         memcpy(a->hash, old_hash, sizeof old_hash);
         return ACC_IO;
     }
+    return ACC_OK;
+}
+
+AccResult acc_record_results(const char *const names[], const int won[],
+                             const int new_score[], int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        int idx = acc_find(names[i]);
+        if (idx < 0) continue;
+        Account *a = &g_acc[idx];
+        a->score = new_score[i];
+        if (won[i]) a->wins++;
+        else a->losses++;
+        a->games++;
+    }
+    if (g_locked || save() != 0) return ACC_IO;
     return ACC_OK;
 }
 

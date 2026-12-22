@@ -91,6 +91,10 @@ GameErr game_final(Game *g, int a, int fv);     /* FV_HANG / FV_SPARE */
 GameErr game_shoot(Game *g, int a, int t);      /* ap dung khi roi pha HUNTER */
 void    game_quit(Game *g, int a, GameReport *rep);
 
+/* ---- doc trang thai ---- */
+void game_witch_potions(const Game *g, int *save_left, int *poison_left); /* 1 = con */
+int  game_pending_hunter(const Game *g);   /* Tho san dang cho ban; -1 neu khong */
+
 /* ---- trinh tu pha, chat, ket qua ---- */
 int      game_phase_done(const Game *g);
 void     game_advance(Game *g, GameReport *rep);

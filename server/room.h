@@ -45,6 +45,7 @@ int  room_list(int *ids, int max);            /* id tang dan; tra so phong ghi d
 RoomErr room_create(const char *user, const char *name, int *id);
 RoomErr room_leave(const char *user);         /* ly do LEFT */
 RoomErr room_set_role(const char *user, const char *role, int on);
+/* ROOM_PLAYING: huy moi yeu cau xin vao / loi moi cua phong (CANCELLED). */
 void room_set_state(int id, RoomState s);
 
 /* now = ms don dieu; han = now + expire_ms cua room_init. Doi tuong so khong phan biet hoa thuong. */

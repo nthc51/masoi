@@ -1,4 +1,4 @@
-/* Bang lenh go tay cua client (buoc 1: /ping, /quit, /raw, /help). */
+/* Bang lenh go tay cua client. */
 #include "commands.h"
 
 #include <stdio.h>
@@ -7,13 +7,16 @@
 #include "../common/config.h"
 
 static const char HELP_TEXT[] =
-    "Lenh: /ping  /raw <dong giao thuc>  /help  /quit\n"
+    "Lenh: /ping  /raw <dong giao thuc>  /help  /exit (thoat)\n"
     "Tai khoan: /register <ten> <mk>  /login <ten> <mk>  /logout\n"
     "           /chpass <mk cu> <mk moi>  /profile [ten]  /top  /online\n"
     "Phong: /rooms  /create <ten phong>  /info  /roles  /leave\n"
     "       /join <id>  /cancel  /accept <ten>  /reject <ten>\n"
     "       /invite <ten>  /agree <id>  /decline <id>  /kick <ten>\n"
     "       /role <vai> on|off\n"
+    "Trong van: /start  /bite <ten>  /wsee <ten>  /see <ten>  /guard <ten>\n"
+    "           /save  /poison <ten>  /pass  /nominate <ten>  /noone\n"
+    "           /hang  /spare  /shoot <ten>  /quit (roi van)\n"
     "Dong khong bat dau bang '/' duoc gui thanh CHAT.";
 
 /* Ghi thong bao vao out, tra ve act. */
@@ -41,7 +44,8 @@ static int is_cmd(const char *word, size_t wlen, const char *name)
 }
 
 /* Bang lenh chung (tai khoan + phong): ten go -> dong giao thuc, so tham
- * so min..max. tail=1: lay ca phan con lai cua dong lam 1 tham so. */
+ * so min..max. tail=1: lay ca phan con lai cua dong lam 1 tham so.
+ * proto co the kem san truong co dinh (FINAL|HANG). */
 typedef struct {
     const char *name, *proto, *usage;
     int min_args, max_args;
@@ -70,6 +74,20 @@ static const AcctCmd ACCT_CMDS[] = {
     { "decline",  "INVITE_REJECT", "Dung: /decline <id phong>",      1, 1, 0 },
     { "kick",     "KICK",        "Dung: /kick <ten>",                1, 1, 0 },
     { "role",     "ROLESET",     "Dung: /role <vai> on|off",         2, 2, 0 },
+    { "start",    "START",       "Dung: /start",                     0, 0, 0 },
+    { "bite",     "WOLF_VOTE",   "Dung: /bite <ten>",                1, 1, 0 },
+    { "wsee",     "WOLFSEER",    "Dung: /wsee <ten>",                1, 1, 0 },
+    { "see",      "SEE",         "Dung: /see <ten>",                 1, 1, 0 },
+    { "guard",    "GUARD",       "Dung: /guard <ten>",               1, 1, 0 },
+    { "save",     "WITCH_SAVE",  "Dung: /save",                      0, 0, 0 },
+    { "poison",   "WITCH_POISON", "Dung: /poison <ten>",             1, 1, 0 },
+    { "pass",     "WITCH_SKIP",  "Dung: /pass",                      0, 0, 0 },
+    { "nominate", "NOMINATE",    "Dung: /nominate <ten>",            1, 1, 0 },
+    { "noone",    "NOMINATE_SKIP", "Dung: /noone",                   0, 0, 0 },
+    { "hang",     "FINAL|HANG",  "Dung: /hang",                      0, 0, 0 },
+    { "spare",    "FINAL|SPARE", "Dung: /spare",                     0, 0, 0 },
+    { "shoot",    "SHOOT",       "Dung: /shoot <ten>",               1, 1, 0 },
+    { "quit",     "QUIT_GAME",   "Dung: /quit",                      0, 0, 0 },
 };
 
 #define MAX_ACCT_ARGS 2
@@ -133,7 +151,7 @@ ClAction cmd_translate(const char *input, char *out, size_t outsz)
     while (*arg == ' ') arg++;
 
     if (is_cmd(word, wlen, "ping")) return emit(out, outsz, "PING", "");
-    if (is_cmd(word, wlen, "quit")) return CL_QUIT;
+    if (is_cmd(word, wlen, "exit")) return CL_QUIT;
     if (is_cmd(word, wlen, "help")) return say(CL_NONE, out, outsz, HELP_TEXT);
     if (is_cmd(word, wlen, "raw")) {
         if (*arg == '\0') return say(CL_LOCAL_ERR, out, outsz, "Dung: /raw <dong giao thuc>");

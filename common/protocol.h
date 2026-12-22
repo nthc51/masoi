@@ -54,7 +54,21 @@ int proto_split(char *line, char **fields, int max_fields);
     X(INVITE_ACCEPT, 1, 1, 1, 0) \
     X(INVITE_REJECT, 1, 1, 1, 0) \
     X(KICK,          1, 1, 1, 0) \
-    X(ROLESET,       2, 2, 1, 0)
+    X(ROLESET,       2, 2, 1, 0) \
+    X(START,         0, 0, 1, 0) \
+    X(CHAT,          1, 1, 1, 1) \
+    X(WOLF_VOTE,     1, 1, 1, 0) \
+    X(WOLFSEER,      1, 1, 1, 0) \
+    X(SEE,           1, 1, 1, 0) \
+    X(GUARD,         1, 1, 1, 0) \
+    X(WITCH_SAVE,    0, 0, 1, 0) \
+    X(WITCH_POISON,  1, 1, 1, 0) \
+    X(WITCH_SKIP,    0, 0, 1, 0) \
+    X(NOMINATE,      1, 1, 1, 0) \
+    X(NOMINATE_SKIP, 0, 0, 1, 0) \
+    X(FINAL,         1, 1, 1, 0) \
+    X(SHOOT,         1, 1, 1, 0) \
+    X(QUIT_GAME,     0, 0, 1, 0)
 
 typedef enum {
 #define X(n, a, b, c, d) CMD_##n,
@@ -135,6 +149,56 @@ int proto_find_cmd(const char *name);
 #define RS_ACCEPTED      "ACCEPTED"
 #define VAL_ON           "ON"
 #define VAL_OFF          "OFF"
+
+/* ---- Buoc 5: lenh trong van ---- */
+/* Ma loi (dung lai E_BAD_TARGET, E_BAD_VALUE, E_NOT_IN_ROOM, E_INTERNAL) */
+#define E_NOT_ENOUGH_PLAYERS "NOT_ENOUGH_PLAYERS"
+#define E_PLAYER_OFFLINE     "PLAYER_OFFLINE"
+#define E_NOT_IN_GAME        "NOT_IN_GAME"
+#define E_DEAD               "DEAD"
+#define E_WRONG_PHASE        "WRONG_PHASE"
+#define E_WRONG_ROLE         "WRONG_ROLE"
+#define E_ALREADY_ACTED      "ALREADY_ACTED"
+#define E_NO_POTION          "NO_POTION"
+#define E_NO_BITE            "NO_BITE"
+#define E_WRONG_CHANNEL      "WRONG_CHANNEL"
+
+/* Su kien van (EVT|<LOAI>|...) */
+#define EV_GAME_START        "GAME_START"
+#define EV_ROLE              "ROLE"
+#define EV_PHASE             "PHASE"
+#define EV_WOLF_VOTE         "WOLF_VOTE"
+#define EV_WITCH_INFO        "WITCH_INFO"
+#define EV_DEATH             "DEATH"
+#define EV_NOMINATE_RESULT   "NOMINATE_RESULT"
+#define EV_FINAL_RESULT      "FINAL_RESULT"
+#define EV_HUNTER_TURN       "HUNTER_TURN"
+#define EV_CHAT              "CHAT"
+#define EV_GAME_END          "GAME_END"
+#define EV_GAME_RESULT       "GAME_RESULT"
+
+/* Gia tri trong thong diep van */
+#define CAUSE_NIGHT          "NIGHT"       /* khong noi bi can hay bi doc */
+#define CAUSE_HANGED         "HANGED"
+#define CAUSE_SHOT           "SHOT"
+#define CAUSE_QUIT           "QUIT"
+#define CHAN_PUBLIC          "PUBLIC"
+#define CHAN_WOLF            "WOLF"
+#define CHAN_DEAD            "DEAD"
+#define CHAN_ROOM            "ROOM"
+#define WINNER_VILLAGE       "VILLAGE"
+#define WINNER_WOLVES        "WOLVES"
+#define WINNER_IDIOT         "IDIOT"
+#define RESULT_WIN           "WIN"
+#define RESULT_LOSE          "LOSE"
+#define SEE_WOLF             "WOLF"        /* ket qua SEE */
+#define SEE_NOT_WOLF         "NOT_WOLF"
+#define WSEE_SEER            "SEER"        /* ket qua WOLFSEER */
+#define WSEE_NOT_SEER        "NOT_SEER"
+#define FINAL_HANG           "HANG"        /* tham so FINAL */
+#define FINAL_SPARE          "SPARE"
+#define VERDICT_HANGED       "HANGED"      /* FINAL_RESULT */
+#define VERDICT_SPARED       "SPARED"
 
 /* ---- Vai dac biet (chu phong bat/tat) ---- */
 #define ROLE_SPECIALS(X) \

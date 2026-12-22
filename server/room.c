@@ -239,12 +239,6 @@ int room_list(int *ids, int max)
     return k;
 }
 
-void room_set_state(int id, RoomState s)
-{
-    Room *r = find_room(id);
-    if (r) r->state = s;
-}
-
 /* ---- yeu cau xin vao / loi moi: tra cuu va huy ---- */
 static int find_req(const char *user)
 {
@@ -392,14 +386,20 @@ static RoomErr enter_room(Room *r, const char *user)
     return RM_OK;
 }
 
-static void delete_room(Room *r, const char *last_user)
+/* Huy moi yeu cau va loi moi cua phong (xoa phong / bat dau van). */
+static void cancel_room_pending(int rid)
 {
-    int rid = r->id;
-    rlogf(last_user, "ROOM_DELETE", "id=%d", rid);
     for (int i = 0; i < MAX_CLIENTS; i++)
         if (g_req[i].used && g_req[i].room == rid) drop_request(i, RS_CANCELLED, NULL);
     for (int j = g_ninv - 1; j >= 0; j--)
         if (g_inv[j].room == rid) drop_invite(j, RS_CANCELLED, NULL);
+}
+
+static void delete_room(Room *r, const char *last_user)
+{
+    int rid = r->id;
+    rlogf(last_user, "ROOM_DELETE", "id=%d", rid);
+    cancel_room_pending(rid);
     g_used[r - g_rooms] = 0;
     memset(r, 0, sizeof *r);
 }
@@ -718,6 +718,15 @@ int room_info_line(int id, const char *prefix, char *out, size_t outsz)
 }
 
 /* ---- API cong khai: doi trang thai xong moi giao thong bao ---- */
+void room_set_state(int id, RoomState s)
+{
+    Room *r = find_room(id);
+    if (r == NULL) return;
+    r->state = s;
+    if (s == ROOM_PLAYING) cancel_room_pending(id);
+    drain();
+}
+
 RoomErr room_create(const char *u, const char *name, int *id)
 { RoomErr e = impl_create(u, name, id); drain(); return e; }
 RoomErr room_leave(const char *u)

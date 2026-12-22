@@ -302,7 +302,7 @@ static void test_accept_full_keeps_request(void)
     CHECK(room_of("Z") == 0);
     room_set_state(1, ROOM_PLAYING);
     CHECK(room_join_accept("Ann", "Z") == RM_PLAYING);
-    CHECK(room_join_cancel("Z") == RM_OK);       /* yeu cau van con */
+    CHECK(room_join_cancel("Z") == RM_NO_REQUEST);  /* START da huy yeu cau */
     room_free();
 }
 
@@ -359,6 +359,30 @@ static void test_delete_cascade(void)
     CHECK(room_next_deadline() == -1);
     CHECK(room_join_cancel("Dan") == RM_NO_REQUEST);
     CHECK(room_invite_accept("Eve", 1) == RM_NO_INVITE);
+    room_free();
+}
+
+static void test_start_cancels(void)
+{
+    int id, other;
+    begin();
+    room_create("Ann", "R", &id);
+    room_create("Own", "R2", &other);
+    CHECK(room_join_req("Dan", id, 1000) == RM_OK);
+    CHECK(room_invite("Ann", "Eve", 1000) == RM_OK);
+    CHECK(room_join_req("Kim", other, 2000) == RM_OK);
+    room_set_state(id, ROOM_WAITING);             /* WAITING khong huy gi */
+    CHECK(room_next_deadline() == 61000);
+    room_set_state(id, ROOM_PLAYING);
+    CHECK(has_ev("Dan", "EVT|JOIN_RESULT|1|CANCELLED"));
+    CHECK(has_ev("Eve", "EVT|INVITE_END|1|CANCELLED"));
+    CHECK(!has_ev("Kim", "EVT|JOIN_RESULT|2|CANCELLED"));
+    CHECK(room_next_deadline() == 62000);         /* phong khac con nguyen */
+    CHECK(room_join_cancel("Dan") == RM_NO_REQUEST);
+    CHECK(room_invite_accept("Eve", id) == RM_NO_INVITE);
+    CHECK(room_join_accept("Ann", "Dan") == RM_PLAYING);
+    room_set_state(id, ROOM_WAITING);
+    CHECK(room_join_accept("Ann", "Dan") == RM_NO_REQUEST);
     room_free();
 }
 
@@ -703,6 +727,7 @@ int main(void)
     test_invite_full_dropped_log();
     test_owner_transfer();
     test_delete_cascade();
+    test_start_cancels();
     test_invite_flow();
     test_one_room_paths();
     test_kick();

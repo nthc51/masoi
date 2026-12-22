@@ -1040,6 +1040,31 @@ static void test_hunter_hanged(void)
 }
 
 /* 2 Soi, Tho san cid, fay va gus roi van tu dau. */
+static void test_accessors(void)
+{
+    Game g;
+    GameReport r;
+    int save = -7, poison = -7;
+    setup7(&g);
+    game_witch_potions(&g, &save, &poison);
+    CHECK(save == 1 && poison == 1);
+    CHECK(game_pending_hunter(&g) == -1);
+    wolves_bite(&g, CID);
+    to_witch(&g, CID);
+    CHECK(game_witch_save(&g, EVE) == GE_OK);
+    game_witch_potions(&g, &save, &poison);
+    CHECK(save == 0 && poison == 1);
+    CHECK(game_witch_poison(&g, EVE, ANN) == GE_OK);
+    game_witch_potions(&g, &save, &poison);
+    CHECK(save == 0 && poison == 0);
+
+    setup7(&g);
+    hang(&g, FAY, &r);
+    CHECK(g.phase == PHASE_HUNTER && game_pending_hunter(&g) == FAY);
+    step(&g, &r);
+    CHECK(game_pending_hunter(&g) == -1);
+}
+
 static void setup_parity(Game *g)
 {
     static const Role roles[7] = { ROLE_WOLF, ROLE_WOLF, ROLE_HUNTER, ROLE_VILLAGER,
@@ -1551,6 +1576,7 @@ int main(void)
     test_full_game_village();
     test_full_game_wolves();
     test_secret_api();
+    test_accessors();
     printf("test_game: %d/%d %s\n", g_checks - g_fails, g_checks,
            g_fails ? "FAIL" : "PASS");
     return g_fails ? 1 : 0;

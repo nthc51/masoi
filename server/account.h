@@ -31,6 +31,10 @@ AccResult acc_register(const char *u, const char *p, long long now_unix);
 /* *idx = chi so khi ACC_OK; *wait_ms = thoi gian con khoa khi ACC_LOCKED. */
 AccResult acc_login(const char *u, const char *p, long long now_ms, int *idx, long long *wait_ms);
 AccResult acc_chpass(int idx, const char *old_p, const char *new_p);
+/* Ket qua 1 van: score = new_score[i], wins/losses theo won[i], games + 1, ghi file
+ * 1 lan. Ten khong co -> bo qua. Loi ghi -> ACC_IO (bo nho van doi). */
+AccResult acc_record_results(const char *const names[], const int won[],
+                             const int new_score[], int n);
 /* Chi so cac tai khoan, sap: score giam, wins giam, ten tang (khong phan biet hoa thuong). */
 int  acc_top(int *out, int max);
 

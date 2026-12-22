@@ -144,6 +144,18 @@ static GameErr check_role(const Game *g, int a, GamePhase phase, Role role)
     return e;
 }
 
+/* ---- doc trang thai ---- */
+void game_witch_potions(const Game *g, int *save_left, int *poison_left)
+{
+    *save_left = !g->save_used;
+    *poison_left = !g->poison_used;
+}
+
+int game_pending_hunter(const Game *g)
+{
+    return (g->hunter >= 0 && g->hunter < g->n) ? g->hunter : -1;
+}
+
 /* ---- hanh dong ban dem (muc 6.3) ---- */
 GameErr game_wolf_vote(Game *g, int a, int t)
 {

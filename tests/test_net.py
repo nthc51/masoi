@@ -208,15 +208,16 @@ def test_server_full(srv):
 
 def test_client_smoke(srv):
     r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
-                       input=b"/ping\nhello\n/quit\n",
+                       input=b"/ping\nhello\n/exit\n",
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        timeout=3 * SLOW)
     out = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout.decode("utf-8", "replace"))
     expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
     lines = out.splitlines()
     expect(any("OK|PING|PONG" in l for l in lines), "thieu PONG: %r" % out)
-    expect(any("ERR|-|UNKNOWN_CMD" in l for l in lines),
-           "thieu UNKNOWN_CMD: %r" % out)
+    # "hello" la CHAT; chua dang nhap / chua co handler -> ERR
+    expect(any("ERR|" in l and ("CHAT" in l or "UNKNOWN_CMD" in l) for l in lines),
+           "thieu ERR cho CHAT: %r" % out)
 
 
 def client_cmd():
@@ -231,7 +232,7 @@ def strip_ansi(b):
 def test_client_account_smoke(srv):
     r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
                        input=b"/register zed_c secret1\n/login zed_c secret1\n"
-                             b"/profile\n/online\n/quit\n",
+                             b"/profile\n/online\n/exit\n",
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        timeout=5 * SLOW)
     out = strip_ansi(r.stdout)
@@ -248,7 +249,7 @@ def test_client_room_smoke(srv):
     r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
                        input=b"/register rm_c secret1\n/login rm_c secret1\n"
                              b"/create Phong thu\n/rooms\n/role witch off\n"
-                             b"/info\n/leave\n/quit\n",
+                             b"/info\n/leave\n/exit\n",
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        timeout=5 * SLOW)
     out = strip_ansi(r.stdout)
@@ -259,8 +260,22 @@ def test_client_room_smoke(srv):
         expect(any(want in l for l in lines), "thieu %s: %r" % (want, out))
 
 
+def test_client_game_cmds_smoke(srv):
+    """/quit ngoai van -> server tra ERR, client van chay; /exit -> thoat 0."""
+    r = subprocess.run(client_cmd() + ["127.0.0.1", str(srv.port)],
+                       input=b"/register gm_c secret1\n/login gm_c secret1\n"
+                             b"/quit\n/ping\n/exit\n",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=5 * SLOW)
+    out = strip_ansi(r.stdout)
+    lines = out.splitlines()
+    expect(r.returncode == 0, "client exit %r, out=%r" % (r.returncode, out))
+    expect(any(l.startswith("ERR|") for l in lines), "thieu ERR cho /quit: %r" % out)
+    expect("OK|PING|PONG" in out, "/quit khong duoc thoat client: %r" % out)
+
+
 def test_client_stdin_pipe_no_busy_loop(srv):
-    """stdin la pipe de mo 1 s roi dong (EOF, khong /quit): client khong ton CPU
+    """stdin la pipe de mo 1 s roi dong (EOF, khong /exit): client khong ton CPU
     khi cho, va thoat 0 ngay sau EOF."""
     import resource
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -327,9 +342,9 @@ def _client_with_fake(fake, stdin_bytes):
 
 
 def test_client_server_closes_after_quit(srv):
-    """Server dong trong 500 ms sau /quit -> client van thoat 0."""
+    """Server dong trong 500 ms sau /exit -> client van thoat 0."""
     fake = FakeServer(close_after=0.1)
-    r = _client_with_fake(fake, b"/ping\n/quit\n")
+    r = _client_with_fake(fake, b"/ping\n/exit\n")
     out = strip_ansi(r.stdout)
     expect(r.returncode == 0, "exit %r, out=%r" % (r.returncode, out))
     expect("OK|PING|PONG" in out, "thieu PONG: %r" % out)
@@ -370,7 +385,7 @@ def test_client_stdin_closed(srv):
 
 
 def test_client_lost_connection(srv):
-    """Server dong khi client chua /quit -> 'Mat ket noi toi server', exit 1."""
+    """Server dong khi client chua /exit -> 'Mat ket noi toi server', exit 1."""
     fake = FakeServer(close_after=None)
     p = subprocess.Popen(client_cmd() + ["127.0.0.1", str(fake.port)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -407,6 +422,7 @@ TESTS = [
     test_client_smoke,
     test_client_account_smoke,
     test_client_room_smoke,
+    test_client_game_cmds_smoke,
     test_client_stdin_pipe_no_busy_loop,
     test_client_server_closes_after_quit,
     test_client_server_closes_after_eof,

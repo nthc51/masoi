@@ -270,6 +270,42 @@ static void test_save_io_error(void)
     tmp_end();
 }
 
+static void test_record_results(void)
+{
+    char buf[1024];
+    tmp_begin();
+    write_file("ann:$6$aaaa$hhhh:5:1:2:3:100\n"
+               "bob:$6$aaaa$hhhh:0:0:1:1:100\n"
+               "cid:$6$aaaa$hhhh:2:0:0:0:100\n");
+    CHECK(acc_init(g_path, 60000, NULL) == 3);
+    const char *names[4] = { "ann", "nobody", "BOB", "cid" };
+    const int won[4]     = { 1, 1, 0, 0 };
+    const int score[4]   = { 8, 50, 0, 1 };
+    CHECK(acc_record_results(names, won, score, 4) == ACC_OK);
+    for (int pass = 0; pass < 2; pass++) {
+        const Account *a = acc_get(acc_find("ann"));
+        CHECK(a && a->score == 8 && a->wins == 2 && a->losses == 2 && a->games == 4);
+        a = acc_get(acc_find("bob"));
+        CHECK(a && a->score == 0 && a->wins == 0 && a->losses == 2 && a->games == 2);
+        a = acc_get(acc_find("cid"));
+        CHECK(a && a->score == 1 && a->wins == 0 && a->losses == 1 && a->games == 1);
+        CHECK(acc_count() == 3 && acc_find("nobody") < 0);
+        CHECK(acc_init(g_path, 60000, NULL) == 3);      /* nap lai tu file */
+    }
+    CHECK(read_file(g_path, buf, sizeof buf) > 0 && count_lines(buf) == 3);
+    tmp_end();
+
+    /* loi ghi: ACC_IO nhung bo nho van doi */
+    if (geteuid() == 0) { printf("SKIP chmod part of test_record_results (root)\n"); return; }
+    tmp_begin();
+    write_file("ann:$6$aaaa$hhhh:5:1:2:3:100\n");
+    CHECK(acc_init(g_path, 60000, NULL) == 1);
+    chmod(g_dir, 0500);
+    CHECK(acc_record_results(names, won, score, 1) == ACC_IO);
+    CHECK(acc_get(0)->score == 8 && acc_get(0)->games == 4);
+    tmp_end();
+}
+
 static void test_unreadable_file(void)
 {
     char buf[512];
@@ -366,6 +402,7 @@ int main(void)
     test_unreadable_file();
     test_file_mode();
     test_top();
+    test_record_results();
     test_crlf_file();
     test_read_error();
     printf("test_account: %d/%d %s\n", g_checks - g_fails, g_checks,

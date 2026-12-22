@@ -257,7 +257,7 @@ static void test_cmd_translate(void)
 {
     char out[MAX_LINE + 1];
     CHECK(cmd_translate("/ping", out, sizeof out) == CL_SEND && strcmp(out, "PING") == 0);
-    CHECK(cmd_translate("/quit", out, sizeof out) == CL_QUIT);
+    CHECK(cmd_translate("/exit", out, sizeof out) == CL_QUIT);
     CHECK(cmd_translate("/raw X|Y", out, sizeof out) == CL_SEND && strcmp(out, "X|Y") == 0);
     CHECK(cmd_translate("/help", out, sizeof out) == CL_NONE);
     CHECK(cmd_translate("/abc", out, sizeof out) == CL_LOCAL_ERR);
@@ -340,7 +340,8 @@ static void test_client_matches_protocol(void)
     static const char *const slash[] = { "ping", "register", "login", "logout",
         "chpass", "profile", "top", "online", "rooms", "create", "info", "roles",
         "leave", "join", "cancel", "accept", "reject", "invite", "agree",
-        "decline", "kick", "role" };
+        "decline", "kick", "role", "start", "bite", "wsee", "see", "guard",
+        "save", "poison", "pass", "nominate", "noone", "hang", "spare", "shoot", "quit" };
     int seen[CMD__COUNT] = { 0 };
     char in[128], out[MAX_LINE + 1];
     for (size_t s = 0; s < sizeof slash / sizeof slash[0]; s++) {
@@ -359,6 +360,8 @@ static void test_client_matches_protocol(void)
             seen[id] = 1;
         }
     }
+    CHECK(cmd_translate("xin chao", out, sizeof out) == CL_SEND);
+    if (proto_find_cmd("CHAT") >= 0) seen[proto_find_cmd("CHAT")] = 1;
     for (int i = 0; i < CMD__COUNT; i++) CHECK(seen[i]);
 
     /* tien to ONLINE cua online.c phai la "OK|<ten ONLINE>|" */
@@ -398,6 +401,51 @@ static void test_online_acc(void)
     static char big[8192];
     online_feed(&a, line, big, sizeof big, &done);
     CHECK(done && strncmp(big, "Online (200): ", 14) == 0);
+}
+
+static void test_cmd_translate_game(void)
+{
+    char out[MAX_LINE + 1];
+    size_t n = sizeof out;
+    CHECK(tr("/start", out, n, "START"));
+    CHECK(tr("/bite bob", out, n, "WOLF_VOTE|bob"));
+    CHECK(tr("/wsee bob", out, n, "WOLFSEER|bob"));
+    CHECK(tr("/see bob", out, n, "SEE|bob"));
+    CHECK(tr("/guard bob", out, n, "GUARD|bob"));
+    CHECK(tr("/save", out, n, "WITCH_SAVE"));
+    CHECK(tr("/poison bob", out, n, "WITCH_POISON|bob"));
+    CHECK(tr("/pass", out, n, "WITCH_SKIP"));
+    CHECK(tr("/nominate bob", out, n, "NOMINATE|bob"));
+    CHECK(tr("/noone", out, n, "NOMINATE_SKIP"));
+    CHECK(tr("/hang", out, n, "FINAL|HANG"));
+    CHECK(tr("/spare", out, n, "FINAL|SPARE"));
+    CHECK(tr("/shoot bob", out, n, "SHOOT|bob"));
+    CHECK(tr("/quit", out, n, "QUIT_GAME"));
+    CHECK(cmd_translate("/exit", out, n) == CL_QUIT);
+    CHECK(cmd_translate("/start x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/hang x", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/bite", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/shoot a b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/see a|b", out, n) == CL_LOCAL_ERR);
+    CHECK(cmd_translate("/help", out, n) == CL_NONE && strstr(out, "Trong van") != NULL
+          && strstr(out, "/exit") != NULL);
+}
+
+static void test_game_cmd_table(void)
+{
+    static const struct { const char *n; int min, max, tail; } rc[] = {
+        {"START",0,0,0},{"CHAT",1,1,1},{"WOLF_VOTE",1,1,0},{"WOLFSEER",1,1,0},{"SEE",1,1,0},
+        {"GUARD",1,1,0},{"WITCH_SAVE",0,0,0},{"WITCH_POISON",1,1,0},{"WITCH_SKIP",0,0,0},
+        {"NOMINATE",1,1,0},{"NOMINATE_SKIP",0,0,0},{"FINAL",1,1,0},{"SHOOT",1,1,0},
+        {"QUIT_GAME",0,0,0} };
+    for (size_t i = 0; i < sizeof rc / sizeof rc[0]; i++) {
+        int id = proto_find_cmd(rc[i].n);
+        CHECK(id >= 0);
+        if (id < 0) continue;
+        const CmdInfo *ci = proto_cmd_info((CmdId)id);
+        CHECK(ci->min_args == rc[i].min && ci->max_args == rc[i].max);
+        CHECK(ci->auth == 1 && ci->tail == rc[i].tail);
+    }
 }
 
 /* Ket qua dai dung MAX_LINE thi gui; vuot MAX_LINE thi CL_LOCAL_ERR, khong cat cut,
@@ -490,6 +538,8 @@ int main(void)
     test_cmd_translate_account();
     test_cmd_translate_room();
     test_online_acc();
+    test_cmd_translate_game();
+    test_game_cmd_table();
     test_client_matches_protocol();
     test_roles();
     test_cmd_translate_max_line();

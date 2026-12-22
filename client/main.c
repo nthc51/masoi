@@ -18,11 +18,11 @@
 #include "online.h"
 #include "ui.h"
 
-#define QUIT_DRAIN_MS 500   /* sau /quit: cho nhan not phan hoi */
+#define QUIT_DRAIN_MS 500   /* sau /exit: cho nhan not phan hoi */
 
 typedef struct {
     int     sock;
-    int     quitting;       /* /quit hoac stdin EOF */
+    int     quitting;       /* /exit hoac stdin EOF */
     int     lost;           /* mat ket noi toi server */
     LineBuf from_sock;
     LineBuf from_stdin;
@@ -168,7 +168,7 @@ static long ms_until(const struct timespec *t)
     return ms < 0 ? 0 : ms;
 }
 
-/* Sau /quit: chi poll socket them toi da QUIT_DRAIN_MS de nhan not phan hoi. */
+/* Sau /exit: chi poll socket them toi da QUIT_DRAIN_MS de nhan not phan hoi. */
 static void drain_before_quit(Client *c)
 {
     struct timespec end;
