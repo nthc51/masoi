@@ -2,7 +2,7 @@
 
 > **Nguồn chuẩn là `common/protocol.h`.** Mọi tên lệnh, mã lỗi và chuỗi phản hồi được khai báo một lần ở đó; server và client cùng dùng file này. Tài liệu này mô tả đúng nội dung file đó. Khi thêm hoặc đổi lệnh, sửa `common/protocol.h` trước, rồi cập nhật tài liệu này.
 
-Trạng thái: **Bước 3**. Có `PING`, các lệnh tài khoản/phiên (`REGISTER`, `LOGIN`, `LOGOUT`, `CHPASS`, `PROFILE`, `LEADERBOARD`, `ONLINE`) và các lệnh phòng chơi (`ROOM_CREATE`, `ROOM_LIST`, `ROOM_INFO`, `ROOM_LEAVE`, `JOIN_REQ`, `JOIN_CANCEL`, `JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `KICK`, `ROLESET`). **Lệnh `START` chưa có** (Bước 5), nên phòng chưa vào được trạng thái `PLAYING`. Các bước sau sẽ thêm lệnh vào đây.
+Trạng thái: **Bước 4** — thêm tên vai/pha (mục 4.5), chưa có lệnh trong ván. Có `PING`, các lệnh tài khoản/phiên (`REGISTER`, `LOGIN`, `LOGOUT`, `CHPASS`, `PROFILE`, `LEADERBOARD`, `ONLINE`) và các lệnh phòng chơi (`ROOM_CREATE`, `ROOM_LIST`, `ROOM_INFO`, `ROOM_LEAVE`, `JOIN_REQ`, `JOIN_CANCEL`, `JOIN_ACCEPT`, `JOIN_REJECT`, `INVITE`, `INVITE_ACCEPT`, `INVITE_REJECT`, `KICK`, `ROLESET`). **Lệnh `START` chưa có** (Bước 5), nên phòng chưa vào được trạng thái `PLAYING`. Các bước sau sẽ thêm lệnh vào đây.
 
 ## 1. Khung thông điệp
 

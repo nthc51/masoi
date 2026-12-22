@@ -290,7 +290,8 @@ static void resolve_night(Game *g, GameReport *rep)
     int bitten = g->bite;
     if (!alive_target(g, bitten) || bitten == g->guard_target || g->saved)
         bitten = -1;
-    if (bitten >= 0 && g->p[bitten].elder_lives > 1) {
+    /* bi doc thi chet vi doc, khong tinh mat mang */
+    if (bitten >= 0 && bitten != g->poisoned && g->p[bitten].elder_lives > 1) {
         g->p[bitten].elder_lives--;     /* Gia lang mat 1 mang, van song */
         rep->elder_hit = 1;
         bitten = -1;
@@ -309,7 +310,8 @@ static void resolve_night(Game *g, GameReport *rep)
 static void advance_night(Game *g, GameReport *rep)
 {
     g->bite = tally_bite(g);
-    if (has_living_witch(g) && witch_has_work(g)) {
+    /* luon co pha khi Phu thuy song: bo pha se lo viec da het binh */
+    if (has_living_witch(g)) {
         g->phase = PHASE_WITCH;
         rep->bite = g->bite;            /* bao ca khi nguoi do duoc bao ve */
     } else {
@@ -338,7 +340,9 @@ static int night_done(const Game *g)
 
 static int witch_done(const Game *g)
 {
-    return g->witch_skipped || !witch_has_work(g) || !has_living_witch(g);
+    if (!has_living_witch(g) || g->witch_skipped) return 1;
+    int acted = g->saved || g->poisoned >= 0;
+    return acted && !witch_has_work(g);
 }
 
 /* ---- thang thua (muc 6.6) ---- */

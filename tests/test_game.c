@@ -456,6 +456,14 @@ static void test_elder(void)
     check_one_death(&g, &r, GUS, DC_POISONED);
     CHECK(r.elder_hit == 0);
 
+    setup7(&g);                                     /* vua bi can vua bi doc */
+    wolves_bite(&g, GUS);
+    to_witch(&g, GUS);
+    CHECK(game_witch_poison(&g, EVE, GUS) == GE_OK);
+    to_day(&g, &r);
+    check_one_death(&g, &r, GUS, DC_POISONED);
+    CHECK(r.elder_hit == 0 && g.p[GUS].elder_lives == 2);
+
     setup7(&g);                                     /* Bao ve chan: khong mat mang */
     wolves_bite(&g, GUS);
     CHECK(game_guard(&g, DAN, GUS) == GE_OK);
@@ -695,8 +703,53 @@ static void test_witch_poison_once(void)
     CHECK(game_wolf_vote(&g, ANN, DAN) == GE_OK);   /* hoa phieu */
     CHECK(game_wolf_vote(&g, BOB, EVE) == GE_OK);
     CHECK(game_witch_save(&g, EVE) == GE_WRONG_PHASE);
-    step(&g, &r);                  /* het binh doc, khong ai bi can: bo WITCH */
-    CHECK(r.from == PHASE_NIGHT && r.to == PHASE_DAY_ANNOUNCE && r.ndeaths == 0);
+    to_witch(&g, -1);              /* het binh doc, khong ai bi can: van co WITCH */
+    CHECK(!game_phase_done(&g));
+    CHECK(game_witch_skip(&g, EVE) == GE_OK);
+    CHECK(game_phase_done(&g));
+    to_day(&g, &r);
+    CHECK(r.ndeaths == 0);
+}
+
+/* Het ca 2 binh van co pha WITCH (khong lo binh); chi xong khi SKIP hoac het gio. */
+static void test_witch_empty_has_phase(void)
+{
+    Game g;
+    GameReport r;
+    setup7(&g);
+    wolves_bite(&g, CID);
+    to_witch(&g, CID);
+    CHECK(game_witch_save(&g, EVE) == GE_OK);
+    CHECK(game_witch_poison(&g, EVE, GUS) == GE_OK);
+    CHECK(game_phase_done(&g));
+    next_night(&g);
+    wolves_bite(&g, DAN);
+    to_witch(&g, DAN);
+    CHECK(!game_phase_done(&g));
+    CHECK(game_witch_save(&g, EVE) == GE_NO_POTION);
+    CHECK(game_witch_poison(&g, EVE, ANN) == GE_NO_POTION);
+    CHECK(!game_phase_done(&g));
+    CHECK(game_witch_skip(&g, EVE) == GE_OK);
+    CHECK(game_phase_done(&g));
+    to_day(&g, &r);
+    check_one_death(&g, &r, DAN, DC_BITTEN);
+}
+
+/* Hanh dong dem nay va khong con gi dung duoc thi xong ngay. */
+static void test_witch_done_after_action(void)
+{
+    Game g;
+    setup7(&g);                                     /* doc, khong ai bi can */
+    to_witch(&g, -1);
+    CHECK(!game_phase_done(&g));
+    CHECK(game_witch_poison(&g, EVE, GUS) == GE_OK);
+    CHECK(game_phase_done(&g));
+    next_night(&g);                                 /* cuu, binh doc da dung */
+    wolves_bite(&g, CID);
+    to_witch(&g, CID);
+    CHECK(!game_phase_done(&g));
+    CHECK(game_witch_save(&g, EVE) == GE_OK);
+    CHECK(game_phase_done(&g));
 }
 
 static void test_elder_twice(void)
@@ -1472,6 +1525,8 @@ int main(void)
     test_guard_rules();
     test_witch_save_once();
     test_witch_poison_once();
+    test_witch_empty_has_phase();
+    test_witch_done_after_action();
     test_elder_twice();
     test_tally_quit();
     test_bite_victim_quit();
