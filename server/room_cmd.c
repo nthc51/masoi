@@ -10,6 +10,7 @@
 #include "../common/config.h"
 #include "../common/protocol.h"
 #include "../common/util.h"
+#include "game_flow.h"
 #include "logger.h"
 #include "net.h"
 #include "room.h"
@@ -41,6 +42,11 @@ static void on_session_end(int cid, const char *user)
 {
     g_end_cid = cid;
     snprintf(g_end_user, sizeof g_end_user, "%s", user);
+    int rid = 0;
+    if (flow_game_of(user, &rid)) {   /* dang trong van: roi van truoc (quyet dinh 2) */
+        log_event(net_peer(cid), user, "QUIT_GAME", "room=%d via=SESSION_END", rid);
+        flow_quit(user);
+    }
     room_user_gone(user);
     g_end_cid = -1;
 }
@@ -140,6 +146,11 @@ void cmd_room_leave(int cid, char **f, int nf)
 {
     (void)f;
     (void)nf;
+    int rid = 0;
+    if (flow_game_of(session_user(cid), &rid)) {   /* phong dang choi: roi van truoc */
+        session_log(cid, "QUIT_GAME", "room=%d via=ROOM_LEAVE", rid);
+        flow_quit(session_user(cid));
+    }
     RoomErr e = room_leave(session_user(cid));
     if (e != RM_OK) {
         send_room_err(cid, CMD_ROOM_LEAVE, e);

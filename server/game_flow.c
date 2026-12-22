@@ -1,0 +1,464 @@
+/* Luong van: bat dau, pha theo gio, doi GameReport thanh EVT, roi van, ket thuc, diem.
+ * Thu tu dong khi 1 pha ket thuc: NOMINATE_RESULT/FINAL_RESULT -> DEATH -> HUNTER_TURN
+ * -> WITCH_INFO (rieng) -> PHASE -> (ENDED) GAME_END + GAME_RESULT + ROOM_INFO. */
+#include "game_flow.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "../common/config.h"
+#include "../common/protocol.h"
+#include "../common/util.h"
+#include "account.h"
+#include "logger.h"
+#include "net.h"
+#include "room.h"
+#include "session.h"
+#include "timer.h"
+
+#define MAX_GAMES (MAX_CLIENTS / MIN_PLAYERS)
+#define NAMES_LEN (MAX_PLAYERS * (USERNAME_MAX + 1) + 1)
+
+typedef struct { int idx; char *line; } Priv;   /* dong rieng da gui, cho RESYNC */
+
+typedef struct {
+    int       used, room_id, game_id;
+    Game      g;
+    int       timer;              /* hen gio pha; 0 = khong co */
+    int       end_timer;          /* ket thuc hoan lai sau flow_quit; 0 = khong co */
+    int       left[MAX_PLAYERS];  /* 1 = da roi van (khong nhan tin nua) */
+    Priv     *priv;
+    int       npriv, cappriv;
+} Flow;
+
+static Flow g_flows[MAX_GAMES];
+static int  g_next_game_id = 1;
+static int  g_quitting;           /* dang trong flow_quit: hoan phan ket thuc van */
+
+static void enter_phase(Flow *f);
+
+/* ---- tien ich ---- */
+static void flog(const char *user, const char *action, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+
+static void flog(const char *user, const char *action, const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    int cid = user ? session_find(user) : -1;
+    log_event(cid >= 0 ? net_peer(cid) : NULL, user, action, "%s", buf);
+}
+
+static Flow *find_room_flow(int room_id)
+{
+    for (int i = 0; i < MAX_GAMES; i++)
+        if (g_flows[i].used && g_flows[i].room_id == room_id) return &g_flows[i];
+    return NULL;
+}
+
+static const char *pname(const Flow *f, int i) { return f->g.p[i].name; }
+
+/* Nguoi choi i con trong phong: chua roi van va van la thanh vien phong. */
+static int player_here(const Flow *f, int i)
+{
+    return !f->left[i] && room_of(pname(f, i)) == f->room_id;
+}
+
+static void send_to(const Flow *f, int i, const char *line)
+{
+    if (!player_here(f, i)) return;
+    int cid = session_find(pname(f, i));
+    if (cid >= 0) net_send_line(cid, line);
+}
+
+static void send_all(const Flow *f, const char *line)
+{
+    for (int i = 0; i < f->g.n; i++) send_to(f, i, line);
+}
+
+static void keep_private(Flow *f, int idx, const char *line)
+{
+    if (f->npriv == f->cappriv) {
+        int cap = f->cappriv ? f->cappriv * 2 : 8;
+        Priv *p = realloc(f->priv, (size_t)cap * sizeof *p);
+        if (p == NULL) return;
+        f->priv = p;
+        f->cappriv = cap;
+    }
+    size_t len = strlen(line) + 1;
+    char *copy = malloc(len);
+    if (copy == NULL) return;
+    memcpy(copy, line, len);
+    f->priv[f->npriv].idx = idx;
+    f->priv[f->npriv].line = copy;
+    f->npriv++;
+}
+
+static void free_flow(Flow *f)
+{
+    timer_cancel(f->timer);
+    timer_cancel(f->end_timer);
+    for (int i = 0; i < f->npriv; i++) free(f->priv[i].line);
+    free(f->priv);
+    memset(f, 0, sizeof *f);
+}
+
+/* "a,b,c" theo thu tu ghe */
+static void join_names(const Flow *f, const int idx[], int k, char *out, size_t outsz)
+{
+    size_t m = 0;
+    out[0] = '\0';
+    for (int i = 0; i < k && m < outsz; i++)
+        m += (size_t)snprintf(out + m, outsz - m, "%s%s", i ? "," : "", pname(f, idx[i]));
+}
+
+static int phase_seconds(GamePhase p)
+{
+    switch (p) {
+    case PHASE_ROLE_REVEAL:  return T_ROLE_REVEAL;
+    case PHASE_NIGHT:        return T_NIGHT;
+    case PHASE_WITCH:        return T_WITCH;
+    case PHASE_DAY_ANNOUNCE: return T_DAY_ANNOUNCE;
+    case PHASE_HUNTER:       return T_HUNTER;
+    case PHASE_DISCUSS:      return T_DISCUSS;
+    case PHASE_NOMINATE:     return T_NOMINATE;
+    case PHASE_DEFENSE:      return T_DEFENSE;
+    case PHASE_FINAL_VOTE:   return T_FINAL_VOTE;
+    default:                 return 0;
+    }
+}
+
+/* ---- API gui ---- */
+void flow_send_players(int room_id, const char *line)
+{
+    Flow *f = find_room_flow(room_id);
+    if (f) send_all(f, line);
+}
+
+void flow_send_private(int room_id, int idx, const char *line, int keep)
+{
+    Flow *f = find_room_flow(room_id);
+    if (f == NULL || idx < 0 || idx >= f->g.n) return;
+    send_to(f, idx, line);
+    if (keep) keep_private(f, idx, line);
+}
+
+/* ---- doi GameReport thanh EVT ---- */
+static void emit_nominate_result(const Flow *f, const GameReport *rep)
+{
+    char list[MAX_LINE], line[MAX_LINE];
+    size_t m = 0;
+    list[0] = '\0';
+    for (int i = 0; i < f->g.n && m < sizeof list; i++) {
+        int t = rep->votes[i];
+        if (t == -2) continue;                       /* khong bau */
+        m += (size_t)snprintf(list + m, sizeof list - m, "%s%s:%s", m ? "," : "",
+                              pname(f, i), t >= 0 ? pname(f, t) : "-");
+    }
+    snprintf(line, sizeof line, "EVT|%s|%s|%s", EV_NOMINATE_RESULT,
+             rep->nominee >= 0 ? pname(f, rep->nominee) : "-", list);
+    send_all(f, line);
+}
+
+static void emit_final_result(const Flow *f, const GameReport *rep, int nominee)
+{
+    char list[MAX_LINE], line[MAX_LINE];
+    size_t m = 0;
+    list[0] = '\0';
+    for (int i = 0; i < f->g.n && m < sizeof list; i++) {
+        int fv = rep->votes[i];
+        if (fv != FV_HANG && fv != FV_SPARE) continue;
+        m += (size_t)snprintf(list + m, sizeof list - m, "%s%s:%s", m ? "," : "",
+                              pname(f, i), fv == FV_HANG ? FINAL_HANG : FINAL_SPARE);
+    }
+    snprintf(line, sizeof line, "EVT|%s|%s|%d|%d|%s|%s", EV_FINAL_RESULT,
+             nominee >= 0 ? pname(f, nominee) : "-", rep->hang, rep->spare,
+             rep->hanged >= 0 ? VERDICT_HANGED : VERDICT_SPARED, list);
+    send_all(f, line);
+}
+
+static const char *cause_name(DeathCause c)
+{
+    switch (c) {
+    case DC_HANGED: return CAUSE_HANGED;
+    case DC_SHOT:   return CAUSE_SHOT;
+    case DC_QUIT:   return CAUSE_QUIT;
+    default:        return CAUSE_NIGHT;   /* bi can / bi doc: khong noi ro */
+    }
+}
+
+static void emit_deaths(const Flow *f, const GameReport *rep)
+{
+    char line[160];
+    for (int k = 0; k < rep->ndeaths; k++) {
+        int i = rep->deaths[k].idx;
+        snprintf(line, sizeof line, "EVT|%s|%s|%s|%s", EV_DEATH, pname(f, i),
+                 game_role_name(f->g.p[i].role), cause_name(rep->deaths[k].cause));
+        send_all(f, line);
+    }
+}
+
+static void emit_witch_info(Flow *f, const GameReport *rep)
+{
+    char line[160];
+    int s = 0, p = 0;
+    game_witch_potions(&f->g, &s, &p);
+    snprintf(line, sizeof line, "EVT|%s|%s|%d|%d", EV_WITCH_INFO,
+             rep->bite >= 0 ? pname(f, rep->bite) : "-", s, p);
+    for (int i = 0; i < f->g.n; i++)
+        if (f->g.p[i].alive && f->g.p[i].role == ROLE_WITCH) {
+            send_to(f, i, line);
+            keep_private(f, i, line);
+        }
+}
+
+/* Cac dong cua 1 lan game_advance, truoc PHASE cua pha moi. */
+static void emit_report(Flow *f, const GameReport *rep, int nominee_before)
+{
+    char line[160];
+    if (rep->from == PHASE_NOMINATE) emit_nominate_result(f, rep);
+    if (rep->from == PHASE_FINAL_VOTE) emit_final_result(f, rep, nominee_before);
+    emit_deaths(f, rep);
+    if (rep->to == PHASE_HUNTER && game_pending_hunter(&f->g) >= 0) {
+        snprintf(line, sizeof line, "EVT|%s|%s", EV_HUNTER_TURN,
+                 pname(f, game_pending_hunter(&f->g)));
+        send_all(f, line);
+    }
+    if (rep->to == PHASE_WITCH) emit_witch_info(f, rep);
+}
+
+/* ---- ket thuc van ---- */
+static const char *winner_name(Winner w)
+{
+    switch (w) {
+    case WIN_WOLVES: return WINNER_WOLVES;
+    case WIN_IDIOT:  return WINNER_IDIOT;
+    default:         return WINNER_VILLAGE;
+    }
+}
+
+/* Tinh diem moi nguoi (ca nguoi da roi), ghi file 1 lan, gui GAME_END + GAME_RESULT. */
+static void score_and_announce(Flow *f)
+{
+    const char *names[MAX_PLAYERS];
+    int won[MAX_PLAYERS], olds[MAX_PLAYERS], news[MAX_PLAYERS];
+    char line[256];
+    for (int i = 0; i < f->g.n; i++) {
+        const Account *a = acc_get(acc_find(pname(f, i)));
+        names[i] = pname(f, i);
+        won[i] = game_player_won(&f->g, i);
+        olds[i] = a ? a->score : 0;
+        news[i] = game_new_score(olds[i], won[i]);
+    }
+    if (acc_record_results(names, won, news, f->g.n) != ACC_OK)
+        flog(NULL, "ERROR", "khong ghi duoc %s (van %d)", ACCOUNTS_FILE, f->game_id);
+    snprintf(line, sizeof line, "EVT|%s|%s", EV_GAME_END, winner_name(f->g.winner));
+    send_all(f, line);
+    for (int i = 0; i < f->g.n; i++) {
+        int d = news[i] - olds[i];
+        snprintf(line, sizeof line, "EVT|%s|%s|%s|%s|%s%d|%d", EV_GAME_RESULT, names[i],
+                 game_role_name(f->g.p[i].role), won[i] ? RESULT_WIN : RESULT_LOSE,
+                 d > 0 ? "+" : "", d, news[i]);
+        send_all(f, line);
+    }
+}
+
+/* Gui PHASE ENDED, diem, phong ve WAITING + ROOM_INFO, giai phong van. */
+static void finish_game(Flow *f)
+{
+    char line[MAX_LINE];
+    snprintf(line, sizeof line, "EVT|%s|%s|%d|0", EV_PHASE, proto_phase_name(PHASE_ENDED),
+             f->g.day);
+    send_all(f, line);
+    score_and_announce(f);
+    int rid = f->room_id;
+    const Room *r = room_get(rid);
+    flog(r ? r->members[0] : NULL, "GAME_END", "room=%d game=%d winner=%s", rid,
+         f->game_id, winner_name(f->g.winner));
+    free_flow(f);
+    if (room_get(rid) == NULL) return;   /* phong da bi xoa: chi con tinh diem */
+    room_set_state(rid, ROOM_WAITING);
+    r = room_get(rid);
+    if (r == NULL || room_info_line(rid, "EVT", line, sizeof line) < 0) return;
+    for (int i = 0; i < r->n; i++) {
+        int cid = session_find(r->members[i]);
+        if (cid >= 0) net_send_line(cid, line);
+    }
+}
+
+static void on_end_timer(void *arg, long long now)
+{
+    (void)now;
+    Flow *f = arg;
+    f->end_timer = 0;
+    finish_game(f);
+}
+
+/* ---- pha va hen gio ---- */
+static void step(Flow *f);
+
+static void on_phase_timer(void *arg, long long now)
+{
+    (void)now;
+    Flow *f = arg;
+    f->timer = 0;
+    step(f);
+    flow_after_action(f->used ? f->room_id : 0);
+}
+
+/* Vao pha hien tai cua f->g: huy hen gio cu, dat hen gio moi, gui PHASE. */
+static void enter_phase(Flow *f)
+{
+    char line[160];
+    timer_cancel(f->timer);
+    f->timer = 0;
+    if (f->g.phase == PHASE_ENDED) {
+        if (g_quitting && f->end_timer == 0)   /* doi nguoi roi van ra khoi phong */
+            f->end_timer = timer_add(util_now_ms(), on_end_timer, f);
+        if (f->end_timer == 0) finish_game(f);
+        return;
+    }
+    long long ms = util_scaled_ms(phase_seconds(f->g.phase));
+    f->timer = timer_add(util_now_ms() + ms, on_phase_timer, f);
+    if (f->timer == 0) flog(NULL, "ERROR", "khong dat duoc hen gio van %d", f->game_id);
+    snprintf(line, sizeof line, "EVT|%s|%s|%d|%lld", EV_PHASE, proto_phase_name(f->g.phase),
+             f->g.day, (ms + 999) / 1000);
+    send_all(f, line);
+}
+
+static void step(Flow *f)
+{
+    GameReport rep;
+    int nominee = f->g.nominee;   /* advance_final xoa nominee khi sang dem */
+    game_advance(&f->g, &rep);
+    emit_report(f, &rep, nominee);
+    enter_phase(f);
+}
+
+void flow_after_action(int room_id)
+{
+    Flow *f = room_id > 0 ? find_room_flow(room_id) : NULL;
+    while (f && f->used && f->end_timer == 0 && f->g.phase != PHASE_ENDED &&
+           game_phase_done(&f->g))
+        step(f);
+}
+
+/* ---- bat dau ---- */
+static void send_roles(const Flow *f)
+{
+    char line[MAX_LINE], mates[NAMES_LEN];
+    int idx[MAX_PLAYERS];
+    for (int i = 0; i < f->g.n; i++) {
+        int k = game_wolf_mates(&f->g, i, idx);
+        join_names(f, idx, k, mates, sizeof mates);
+        snprintf(line, sizeof line, "EVT|%s|%s|%s", EV_ROLE, game_role_name(f->g.p[i].role),
+                 k > 0 ? mates : "-");
+        send_to(f, i, line);
+    }
+}
+
+static Flow *free_slot(void)
+{
+    for (int i = 0; i < MAX_GAMES; i++)
+        if (!g_flows[i].used) return &g_flows[i];
+    return NULL;
+}
+
+int flow_start(int room_id, uint64_t seed)
+{
+    const Room *r = room_get(room_id);
+    Flow *f = free_slot();
+    if (r == NULL || f == NULL || find_room_flow(room_id) != NULL) return -1;
+    char names_buf[MAX_PLAYERS][USERNAME_MAX + 1], list[NAMES_LEN], line[MAX_LINE];
+    const char *names[MAX_PLAYERS];
+    int n = r->n, idx[MAX_PLAYERS];
+    for (int i = 0; i < n; i++) {
+        snprintf(names_buf[i], sizeof names_buf[i], "%s", r->members[i]);
+        names[i] = names_buf[i];
+        idx[i] = i;
+    }
+    memset(f, 0, sizeof *f);
+    if (game_init(&f->g, n, names, r->roles, seed) != 0) return -1;
+    f->used = 1;
+    f->room_id = room_id;
+    f->game_id = g_next_game_id++;
+    room_set_state(room_id, ROOM_PLAYING);   /* huy yeu cau/loi moi cua phong */
+    join_names(f, idx, n, list, sizeof list);
+    flog(names[0], "GAME_START", "room=%d game=%d n=%d players=%s", room_id, f->game_id, n, list);
+    snprintf(line, sizeof line, "EVT|%s|%d|%d|%s", EV_GAME_START, f->game_id, n, list);
+    send_all(f, line);
+    send_roles(f);
+    enter_phase(f);
+    return 0;
+}
+
+/* ---- tra cuu, roi van ---- */
+static Flow *find_user_flow(const char *user, int *idx)
+{
+    if (user == NULL) return NULL;
+    int rid = room_of(user);
+    Flow *f = rid > 0 ? find_room_flow(rid) : NULL;
+    if (f == NULL) return NULL;
+    int i = game_find(&f->g, user);
+    if (i < 0 || f->left[i]) return NULL;
+    *idx = i;
+    return f;
+}
+
+int flow_room_playing(int room_id) { return find_room_flow(room_id) != NULL; }
+
+Game *flow_game_of(const char *user, int *room_id)
+{
+    int idx;
+    Flow *f = find_user_flow(user, &idx);
+    if (f == NULL) return NULL;
+    if (room_id) *room_id = f->room_id;
+    return &f->g;
+}
+
+static int anyone_left_in(const Flow *f)
+{
+    for (int i = 0; i < f->g.n; i++)
+        if (!f->left[i]) return 1;
+    return 0;
+}
+
+void flow_quit(const char *user)
+{
+    int idx;
+    Flow *f = find_user_flow(user, &idx);
+    if (f == NULL) return;
+    GameReport rep;
+    int rid = f->room_id;
+    f->left[idx] = 1;              /* tu day khong nhan tin cua van */
+    g_quitting = 1;
+    game_quit(&f->g, idx, &rep);
+    emit_deaths(f, &rep);
+    if (rep.to != rep.from) enter_phase(f);
+    if (f->used && f->end_timer == 0 && f->g.phase != PHASE_ENDED && !anyone_left_in(f)) {
+        f->g.winner = game_check_win(&f->g);   /* khong con ai: ket thuc ngay */
+        f->g.phase = PHASE_ENDED;
+        enter_phase(f);
+    }
+    flow_after_action(rid);
+    g_quitting = 0;
+}
+
+void flow_init(void)
+{
+    memset(g_flows, 0, sizeof g_flows);
+    g_next_game_id = 1;
+    g_quitting = 0;
+}
+
+void flow_free(void)
+{
+    for (int i = 0; i < MAX_GAMES; i++)
+        if (g_flows[i].used) free_flow(&g_flows[i]);
+}

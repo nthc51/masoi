@@ -8,6 +8,7 @@
 #include "../common/protocol.h"
 #include "dispatch.h"
 #include "account_cmd.h"
+#include "game_cmd.h"
 #include "net.h"
 #include "room_cmd.h"
 #include "session.h"
@@ -47,6 +48,8 @@ static const struct {
     [CMD_INVITE_ACCEPT] = { CMD_INVITE_ACCEPT, cmd_invite_accept },
     [CMD_INVITE_REJECT] = { CMD_INVITE_REJECT, cmd_invite_reject },
     [CMD_KICK]        = { CMD_KICK,        cmd_kick },
+    [CMD_START]       = { CMD_START,       cmd_start },
+    [CMD_QUIT_GAME]   = { CMD_QUIT_GAME,   cmd_quit_game },
 };
 
 void dispatch_line(int cid, char *line)

@@ -12,6 +12,7 @@
 #include "../common/util.h"
 #include "account.h"
 #include "dispatch.h"
+#include "game_flow.h"
 #include "logger.h"
 #include "net.h"
 #include "room.h"
@@ -120,6 +121,7 @@ int main(int argc, char **argv)
     }
     session_init();
     room_cmd_init();
+    flow_init();
     if (open_wake_pipe() < 0) {
         perror("pipe");
         close_wake_pipe();
@@ -157,6 +159,7 @@ int main(int argc, char **argv)
         timer_run(util_now_ms());
     }
     net_shutdown();
+    flow_free();
     room_free();
     timer_free();
     close_wake_pipe();
