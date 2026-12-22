@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -476,6 +477,116 @@ def test_client_game_view(srv):
             b.close()
 
 
+FILE_BODY = (b"NOIDUNGBIMAT\x00 1\r\nEVT|FILE_END|x\n\n"
+             b"EVT|FILE_END|game_7.log\n" + b"NOIDUNGBIMAT dong\n" * 600)
+FILE_HEAD = b"EVT|FILE_BEGIN|game_7.log|%d\n" % len(FILE_BODY)
+
+
+class FileServer:
+    """Server gia: doi PING, gui data thanh nhieu goi nho, roi dong sau hold s
+    hoac khi client dong."""
+    def __init__(self, data, hold):
+        self.ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.ls.bind(("127.0.0.1", 0))
+        self.ls.listen(1)
+        self.port = self.ls.getsockname()[1]
+        self.data = data
+        self.hold = hold
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def _run(self):
+        c, _ = self.ls.accept()
+        try:
+            c.settimeout(10 * SLOW)
+            buf = b""
+            while b"PING\n" not in buf:
+                chunk = c.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            step = 7
+            for i in range(0, len(self.data), step):
+                c.sendall(self.data[i:i + step])
+                if i < 200 or i % 700 == 0:
+                    time.sleep(0.002)
+            c.settimeout(self.hold)
+            while c.recv(4096):
+                pass
+        except OSError:
+            pass
+        finally:
+            c.close()
+            self.ls.close()
+
+
+def run_file_client(data, hold, want):
+    """Chay client trong thu muc tam voi server gia. want: regex cho truoc khi
+    go /exit (None = cho client tu thoat). Tra (rc, stdout, {ten: noi dung})."""
+    fake = FileServer(data, hold)
+    with tempfile.TemporaryDirectory() as cwd:
+        p = subprocess.Popen(client_cmd() + ["127.0.0.1", str(fake.port)], cwd=cwd,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
+        buf = bytearray()
+        try:
+            p.stdin.write(b"/ping\n")
+            p.stdin.flush()
+            if want:
+                read_until(p, buf, want, 10)
+                p.stdin.write(b"/exit\n")
+                p.stdin.flush()
+            rc = p.wait(timeout=10 * SLOW)
+            buf += p.stdout.read()
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            p.stdin.close()
+            p.stdout.close()
+        files = {}
+        dl = os.path.join(cwd, "downloads")
+        if os.path.isdir(dl):
+            for name in os.listdir(dl):
+                with open(os.path.join(dl, name), "rb") as f:
+                    files[name] = f.read()
+    return rc, strip_ansi(bytes(buf)), files
+
+
+def test_client_recv_file(srv):
+    data = FILE_HEAD + FILE_BODY + b"EVT|FILE_END|game_7.log\nEVT|SAU_FILE|ok\n"
+    rc, out, files = run_file_client(data, 10 * SLOW, r"EVT\|SAU_FILE\|ok")
+    expect(rc == 0, "exit %r, out=%r" % (rc, out[-500:]))
+    expect(files == {"game_7.log": FILE_BODY}, "file sai: %r" % sorted(files))
+    want = "Da luu log van vao downloads/game_7.log (%d byte)" % len(FILE_BODY)
+    expect(want in out, "thieu dong Da luu: %r" % out[-500:])
+    expect("NOIDUNGBIMAT" not in out, "noi dung file lot ra stdout")
+    expect("FILE_BEGIN" not in out and "FILE_END" not in out,
+           "in tho dong FILE: %r" % out[-500:])
+
+
+def test_client_recv_file_lost(srv):
+    """Mat ket noi giua file, hoac du byte nhung FILE_END cut: khong .part,
+    khong bao thanh cong, khong in byte cua file."""
+    for data in (FILE_HEAD + FILE_BODY[:300],
+                 FILE_HEAD + FILE_BODY + b"EVT|FILE_END|game_7"):
+        rc, out, files = run_file_client(data, 0.2, None)
+        expect(rc == 1, "exit %r, out=%r" % (rc, out[-500:]))
+        expect(files == {}, "con sot file: %r" % sorted(files))
+        expect("Da luu" not in out and "NOIDUNGBIMAT" not in out
+               and "FILE_END" not in out, out[-500:])
+        expect("chua nhan du file" in out, "thieu bao loi: %r" % out[-500:])
+
+
+def test_client_recv_bad_size(srv):
+    """So byte sai: khong biet ranh gioi dong -> client tu ngat."""
+    data = b"EVT|FILE_BEGIN|g.log|12x\nNOIDUNGBIMAT\n"
+    rc, out, files = run_file_client(data, 10 * SLOW, None)
+    expect(rc == 1, "exit %r, out=%r" % (rc, out))
+    expect(files == {}, "con sot file: %r" % sorted(files))
+    expect("FILE_BEGIN sai" in out and "NOIDUNGBIMAT" not in out, out)
+
+
 def test_server_exit_code(srv):
     rc = srv.stop()
     expect(rc == 0, "ma thoat server = %r" % rc)
@@ -498,6 +609,9 @@ TESTS = [
     test_client_room_smoke,
     test_client_game_cmds_smoke,
     test_client_game_view,
+    test_client_recv_file,
+    test_client_recv_file_lost,
+    test_client_recv_bad_size,
     test_client_stdin_pipe_no_busy_loop,
     test_client_server_closes_after_quit,
     test_client_server_closes_after_eof,

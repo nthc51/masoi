@@ -1,5 +1,6 @@
 /* Client terminal: ./bin/client [host] [port]
- * Vong poll tren stdin + socket. Socket chi duoc doc o read_sock(). */
+ * Vong poll tren stdin + socket. Socket chi duoc doc o read_sock():
+ * che do dong (lb_feed) hoac che do byte khi dang nhan file (fr_feed). */
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -16,6 +17,7 @@
 #include "../common/protocol.h"
 #include "../common/util.h"
 #include "commands.h"
+#include "filerecv.h"
 #include "game_view.h"
 #include "online.h"
 #include "ui.h"
@@ -26,10 +28,12 @@ typedef struct {
     int     sock;
     int     quitting;       /* /exit hoac stdin EOF */
     int     lost;           /* mat ket noi toi server */
+    int     desync;         /* khong con biet ranh gioi dong -> ngat */
     LineBuf from_sock;
     LineBuf from_stdin;
     OnlineAcc online;       /* gom OK|ONLINE nhieu dong */
     GameView view;          /* pha, vai, song/chet cua van */
+    FileRecv file;          /* file dang nhan */
 } Client;
 
 static int connect_to(const char *host, const char *port)
@@ -103,13 +107,27 @@ static int on_stdin_line(void *ctx, char *line, int too_long)
     return 0;
 }
 
+/* Dong FILE_BEGIN / FILE_END (thay bang thong bao). Tra 1 neu da xu ly. */
+static int file_line(Client *c, const char *line)
+{
+    char msg[256] = "";
+    int rc = c->file.active ? fr_end(&c->file, line, msg, sizeof msg)
+                            : fr_begin(&c->file, line, msg, sizeof msg);
+    if (msg[0] != '\0') ui_info("%s", msg);
+    if (rc < 0) c->desync = 1;
+    return rc != 0;
+}
+
 static int on_sock_line(void *ctx, char *line, int too_long)
 {
     Client *c = ctx;
     if (too_long) {
         ui_info("Server gui dong qua dai, bo qua");
-        return 0;
+        if (c->file.active) c->desync = 1;   /* cho FILE_END ma gap rac */
+        return c->desync;
     }
+    /* dung lb_feed: byte sau FILE_BEGIN khong duoc tach dong */
+    if (file_line(c, line)) return 1;
     char msg[ONLINE_MAX_NAMES * 24 + 64];
     int done = 0;
     gv_feed(&c->view, line, util_now_ms());
@@ -121,18 +139,29 @@ static int on_sock_line(void *ctx, char *line, int too_long)
     return 0;
 }
 
-/* Doc socket: noi DUY NHAT doc socket. Tra -1 khi EOF/loi. */
+/* Chia 1 goi giua che do byte va che do dong. Tra -1 neu lech luong. */
+static int feed_sock(Client *c, const char *d, size_t n)
+{
+    size_t off = 0;
+    while (off < n && !c->desync) {
+        if (fr_want(&c->file) > 0)
+            off += fr_feed(&c->file, d + off, n - off);
+        else
+            off += lb_feed(&c->from_sock, d + off, n - off, on_sock_line, c);
+    }
+    return c->desync ? -1 : 0;
+}
+
+/* Doc socket: noi DUY NHAT doc socket. Tra -1 khi EOF/loi/lech luong. */
 static int read_sock(Client *c)
 {
     char buf[4096];
     ssize_t r = recv(c->sock, buf, sizeof buf, 0);
-    if (r > 0) {
-        lb_feed(&c->from_sock, buf, (size_t)r, on_sock_line, c);
-        return 0;
-    }
+    if (r > 0) return feed_sock(c, buf, (size_t)r);
     if (r < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
     LineBuf *lb = &c->from_sock;         /* in not dong cuoi thieu '\n' */
-    if (lb->len > 0 && !lb->discarding) {
+    /* dang nhan file: phan do dang la FILE_END cut, khong in */
+    if (lb->len > 0 && !lb->discarding && !c->file.active) {
         lb->buf[lb->len] = '\0';
         ui_show_line(lb->buf);
         lb->len = 0;
@@ -254,10 +283,14 @@ int main(int argc, char **argv)
     lb_init(&c.from_stdin);
     online_init(&c.online);
     gv_init(&c.view);
+    fr_init(&c.file);
     c.sock = connect_to(host, port);
     if (c.sock < 0) return 1;
 
     int rc = run(&c);
+    if (c.file.active)                 /* moi duong thoat: khong de lai .part */
+        ui_info("Ket noi dong khi chua nhan du file, da bo file dang nhan");
+    fr_abort(&c.file);
     close(c.sock);
     return rc;
 }

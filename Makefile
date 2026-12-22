@@ -12,7 +12,7 @@ SERVER_SRCS = server/main.c server/net.c server/dispatch.c server/logger.c \
               server/room.c server/room_cmd.c server/timer.c \
               server/game.c server/game_flow.c server/game_cmd.c $(COMMON_SRCS)
 CLIENT_SRCS = client/main.c client/commands.c client/ui.c client/online.c \
-              client/game_view.c $(COMMON_SRCS)
+              client/game_view.c client/filerecv.c $(COMMON_SRCS)
 
 TEST_PROTOCOL_SRCS  = tests/test_protocol.c client/commands.c client/online.c client/game_view.c client/ui.c $(COMMON_SRCS)
 TEST_NET_CLOSE_SRCS = tests/test_net_close.c server/net.c server/logger.c $(COMMON_SRCS)
@@ -25,11 +25,13 @@ TEST_GAME_SRCS      = tests/test_game.c server/game.c common/protocol.c
 TEST_TIMER_SRCS     = tests/test_timer.c server/timer.c
 TEST_GAMELOG_SRCS   = tests/test_gamelog.c server/gamelog.c
 
+TEST_FILERECV_SRCS  = tests/test_filerecv.c client/filerecv.c common/protocol.c
+
 TEST_TAKEOVER_SRCS = tests/test_session_takeover.c server/net.c server/session.c server/logger.c $(COMMON_SRCS)
 
 TEST_BINS = $(BIN)/test_protocol $(BIN)/test_net_close $(BIN)/test_account $(BIN)/test_room \
             $(BIN)/test_game $(BIN)/test_session_takeover $(BIN)/test_timer \
-            $(BIN)/test_gamelog
+            $(BIN)/test_gamelog $(BIN)/test_filerecv
 
 objs = $(patsubst %.c,$(OBJ)/%.o,$(1))
 
@@ -80,6 +82,10 @@ $(BIN)/test_gamelog: $(call objs,$(TEST_GAMELOG_SRCS))
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
 
+$(BIN)/test_filerecv: $(call objs,$(TEST_FILERECV_SRCS))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
+
 $(OBJ)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -93,6 +99,7 @@ test: all
 	./$(BIN)/test_session_takeover
 	./$(BIN)/test_timer
 	./$(BIN)/test_gamelog
+	./$(BIN)/test_filerecv
 	python3 tests/test_net.py $(BIN)/server
 	python3 tests/test_session.py $(BIN)/server
 	python3 tests/test_room.py $(BIN)/server
@@ -110,6 +117,7 @@ valgrind: all
 	$(VG) bin/test_session_takeover
 	$(VG) bin/test_timer
 	$(VG) bin/test_gamelog
+	$(VG) bin/test_filerecv
 	WW_SERVER_WRAPPER="$(VG)" WW_CLIENT_WRAPPER="$(VGC)" WW_TEST_SLOW=4 python3 tests/test_net.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_session.py bin/server
 	WW_SERVER_WRAPPER="$(VG)" WW_TEST_SLOW=4 python3 tests/test_room.py bin/server
