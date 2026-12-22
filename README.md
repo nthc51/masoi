@@ -113,7 +113,7 @@ Làm y như vậy ở cửa sổ `cid`, `dan`, `eve`, thay `bob` bằng tên tư
 | `GUARD` | Bảo vệ | `/guard <tên>` | bảo vệ một người, không phải chính mình |
 | `VILLAGER` | Dân làng | không gõ gì | chờ trời sáng |
 
-Cả ba vai trên gõ xong thì đêm kết thúc ngay. Nếu thiếu người, đêm kéo dài đủ 60 giây. Để thử, cho Tiên tri soi đúng Ma sói, và cho Bảo vệ chọn đúng người bị cắn thì không ai chết.
+Cả ba vai trên gõ xong thì đêm kết thúc ngay. Nếu còn thiếu một lệnh, đêm kéo dài đủ 60 giây. Để thử, cho Tiên tri soi đúng Ma sói, và cho Bảo vệ chọn đúng người bị cắn thì không ai chết.
 
 **Bước 8. Ban ngày** đi qua các pha sau. Người chết trong đêm bị lật vai và không còn bỏ phiếu được.
 
