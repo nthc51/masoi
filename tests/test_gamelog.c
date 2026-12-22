@@ -293,6 +293,30 @@ static void test_history_bad_lines(void)
     leave_tmp();
 }
 
+/* Diem doi 0 ghi "0" (nhu GAME_RESULT); dong cu "+0" van doc duoc, tra ve "0". */
+static void test_history_zero(void)
+{
+    enter_tmp();
+    CHECK(gamelog_init() == 0);
+    GameHistRow r = { "ann", "VILLAGER", 0, 0 };
+    CHECK(gamelog_index_add(1, "WOLVES", &r, 1) == 0);
+    char raw[256] = "";
+    FILE *f = fopen(GAMES_INDEX, "rb");
+    CHECK(f != NULL);
+    if (f) {
+        CHECK(fgets(raw, sizeof raw, f) != NULL);
+        fclose(f);
+    }
+    CHECK(strstr(raw, "|ann:VILLAGER:LOSE:0\n") != NULL);
+    append_file(GAMES_INDEX, "2|1|WOLVES|ann:VILLAGER:LOSE:+0\n");
+    char out[256];
+    CHECK(gamelog_history("ann", out, sizeof out) == 2);
+    CHECK(strncmp(out, "2:1:WOLVES:VILLAGER:LOSE:0,1:", 29) == 0);
+    size_t n = strlen(out);
+    CHECK(n > 7 && strcmp(out + n - 7, ":LOSE:0") == 0);
+    leave_tmp();
+}
+
 static void test_history_tail(void)
 {
     enter_tmp();
@@ -331,6 +355,7 @@ int main(void)
     test_no_file();
     test_history();
     test_history_bad_lines();
+    test_history_zero();
     test_history_tail();
     printf("test_gamelog: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;

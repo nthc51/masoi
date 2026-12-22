@@ -9,6 +9,7 @@
 #include "../common/protocol.h"
 #include "../common/util.h"
 #include "account.h"
+#include "game_cmd.h"
 #include "gamelog.h"
 #include "net.h"
 #include "session.h"
@@ -160,6 +161,7 @@ void cmd_history(int cid, char **f, int nf)
 {
     (void)f;
     (void)nf;
+    if (cmd_rate_limited(cid, CMD_HISTORY)) return;   /* moi lan doc toi 256 KB */
     const char *me = session_user(cid);          /* dispatch da kiem tra auth */
     char body[HISTORY_SIZE * 96 + 1];
     int n = me ? gamelog_history(me, body, sizeof body) : 0;

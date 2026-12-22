@@ -3,6 +3,10 @@
 #ifndef WW_GAME_CMD_H
 #define WW_GAME_CMD_H
 
+#include "../common/protocol.h"
+
+/* Tru 1 token cua ket noi; het thi gui ERR|<CMD>|RATE_LIMIT, tra 1. */
+int  cmd_rate_limited(int cid, CmdId id);
 void cmd_start(int cid, char **f, int nf);
 void cmd_quit_game(int cid, char **f, int nf);
 void cmd_chat(int cid, char **f, int nf);

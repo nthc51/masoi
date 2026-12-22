@@ -21,7 +21,8 @@ void        session_fire_login(int cid);   /* goi on_login cho phien cua cid */
 /* Ten cac user dang dang nhap, sap tang (khong phan biet hoa thuong). Tra so ten. */
 int         session_online(const char **names, int max);
 /* Xo token moi ket noi cho CHAT/WOLF_VOTE (RATE_BURST, hoi RATE_PER_SEC/giay
- * that). Tru 1 token neu con -> 1; het -> 0. Ket noi moi thi day. */
+ * that). Tru 1 token neu con -> 1; het -> 0. Ket noi moi thi day, rieng tiep
+ * quan (session_login) thi nhan lai xo cua phien cu. */
 int         session_rate_ok(int cid, long long now_ms);
 /* 1 neu lan bi tu choi vua roi la lan dau sau 1 lan duoc (chi log lan do). */
 int         session_rate_first_refusal(int cid);

@@ -850,10 +850,14 @@ def t_chat_flood(srv):
     bots, roles = make_game(srv, FIVE)
     all_phase(bots, "DISCUSS", 1)
     x = bots["bob"]
-    text = "flood " + "x" * 94
+    text = "flood " + "x" * 1894       # du lon: khong gioi han thi day hang doi 256 KB
     t0 = time.monotonic()
-    ok, refused = flood(x, "CHAT|" + text, 20000)
-    elapsed = time.monotonic() - t0
+    try:
+        ok, refused = flood(x, "CHAT|" + text, 10000)
+        elapsed = time.monotonic() - t0
+    finally:   # nguyen nhan can bao truoc: co nguoi bi ngat vi hang doi day
+        dropped = count_log(srv, "DROP_SLOW")
+        expect(dropped == 0, "DROP_SLOW %d ket noi" % dropped)
     limit = 10 + 5 * elapsed + 1
     expect(10 <= ok <= limit, "OK = %d (%.2fs)" % (ok, elapsed))
     time.sleep(1.0)          # token tinh theo giay that, khong nhan SCALE / SLOW
@@ -863,11 +867,49 @@ def t_chat_flood(srv):
         got = b.hist.count("EVT|CHAT|PUBLIC|bob|" + text)
         expect(got == ok, "%s nhan %d dong, server chap nhan %d" % (n, got, ok))
         eq(reply(b, "PING"), "OK|PING|PONG")
-    eq(count_log(srv, "DROP_SLOW"), 0)
     logged = count_log(srv, r"\[bob\] RATE_LIMIT CHAT")
     expect(1 <= logged < refused / 10, "RATE_LIMIT %d dong / %d lan tu choi" % (logged, refused))
     eq(count_log(srv, "ACCESS_DENIED"), 0)
     close_all(bots)
+
+
+def t_takeover_flood(srv):
+    """Lap: ket noi moi, LOGIN tiep quan, 10 CHAT -> van chung 1 han muc."""
+    bots, roles = make_game(srv, FIVE)
+    all_phase(bots, "DISCUSS", 1)
+    text = "tk " + "y" * 1897
+    ok = rounds = 0
+    t0 = time.monotonic()
+    while rounds < 40 and time.monotonic() - t0 < T["DISCUSS"] * SCALE * 0.5:
+        nb = login(srv, "bob")
+        bots["bob"].close()
+        bots["bob"] = nb
+        ok += flood(nb, "CHAT|" + text, 10)[0]
+        rounds += 1
+    elapsed = time.monotonic() - t0
+    expect(rounds >= 3, "chi tiep quan duoc %d lan" % rounds)
+    expect(10 <= ok <= 10 + 5 * elapsed + 1,
+           "OK = %d sau %d lan tiep quan (%.2fs)" % (ok, rounds, elapsed))
+    for n, b in bots.items():
+        if n != "bob":
+            eq(reply(b, "PING"), "OK|PING|PONG")
+            eq(b.hist.count("EVT|CHAT|PUBLIC|bob|" + text), ok)
+    eq(count_log(srv, "DROP_SLOW"), 0)
+    close_all(bots)
+
+
+def t_history_rate_limit(srv):
+    """HISTORY dung chung xo token: 11 lenh trong 1 goi -> lenh cuoi bi tu choi."""
+    b = login(srv, "ann")
+    eq(cmd(b, "HISTORY"), "OK|HISTORY|0|")
+    time.sleep(2.5)          # day lai xo (giay that)
+    b.send_raw(b"HISTORY\n" * 11)
+    for _ in range(10):
+        eq(rd(b, 3.0), "OK|HISTORY|0|")
+    err(rd(b, 3.0), "HISTORY", "RATE_LIMIT")
+    eq(count_log(srv, r"\[ann\] RATE_LIMIT HISTORY"), 1)
+    eq(count_log(srv, "ACCESS_DENIED"), 0)
+    b.close()
 
 
 def t_vote_rate_limit(srv):
@@ -895,7 +937,8 @@ TESTS = [t_start_errors, t_start_events, t_start_cancels_invite, t_phases_on_tim
          t_quit_wolf, t_quit_room_leave, t_quit_owner_logout, t_quit_disconnect,
          t_takeover_in_game, t_quit_not_in_game, t_full_game_village, t_full_game_wolves,
          t_early_end_no_skip, t_access_denied, t_chat_channels, t_witch_hunter_7,
-         t_two_games, t_quit_after_end, t_chat_flood, t_vote_rate_limit]
+         t_two_games, t_quit_after_end, t_chat_flood, t_vote_rate_limit,
+         t_takeover_flood, t_history_rate_limit]
 
 
 def run_suite(title, tests):

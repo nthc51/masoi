@@ -98,6 +98,25 @@ static void test_rate(void)
     CHECK(session_rate_ok(-1, t) == 0);
 }
 
+/* Tiep quan giu nguyen xo token: khong the lach gioi han bang cach dang nhap lai. */
+static void test_takeover_rate(void)
+{
+    long long t = 9000000;
+    session_on_open(100);
+    session_on_open(101);
+    session_login(100, "zed");
+    CHECK(take(100, t, 50) == RATE_BURST);
+    session_login(101, "zed");                       /* tiep quan */
+    CHECK(session_rate_ok(101, t) == 0);
+    CHECK(session_rate_first_refusal(101) == 0);     /* van cung 1 dot */
+    CHECK(take(101, t + 400, 50) == 2);              /* hoi binh thuong */
+    session_on_open(102);
+    session_login(102, "khac");                      /* khong tiep quan: day */
+    CHECK(take(102, t + 400, 50) == RATE_BURST);
+    session_logout(101);
+    session_logout(102);
+}
+
 int main(void)
 {
     int lfd = net_listen(0);
@@ -136,6 +155,7 @@ int main(void)
     close(fb);
     net_shutdown();
     test_rate();
+    test_takeover_rate();
     printf("test_session_takeover: %d/%d PASS\n", g_checks - g_fails, g_checks);
     return g_fails ? 1 : 0;
 }

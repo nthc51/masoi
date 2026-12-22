@@ -54,9 +54,9 @@ static void deny(int cid, CmdId id, const char *code, const char *msg)
 
 static void deny_ge(int cid, CmdId id, GameErr e) { deny(cid, id, GERR[e].code, GERR[e].msg); }
 
-/* Gioi han toc do CHAT/WOLF_VOTE: 1 = da tu choi. Khong phai ACCESS_DENIED;
+/* Gioi han toc do CHAT/WOLF_VOTE/HISTORY: 1 = da tu choi. Khong phai ACCESS_DENIED;
  * server.log chi ghi lan dau cua moi dot. */
-static int rate_limited(int cid, CmdId id)
+int cmd_rate_limited(int cid, CmdId id)
 {
     if (session_rate_ok(cid, util_now_ms())) return 0;
     send_err(cid, id, E_RATE_LIMIT, "Gui qua nhanh, thu lai sau");
@@ -191,7 +191,7 @@ void cmd_wolf_vote(int cid, char **f, int nf)
     (void)nf;
     Ctx c;
     int t;
-    if (get_ctx(cid, CMD_WOLF_VOTE, &c) < 0 || rate_limited(cid, CMD_WOLF_VOTE)) return;
+    if (get_ctx(cid, CMD_WOLF_VOTE, &c) < 0 || cmd_rate_limited(cid, CMD_WOLF_VOTE)) return;
     if ((t = get_target(cid, CMD_WOLF_VOTE, &c, f[1])) < 0) return;
     GameErr e = game_wolf_vote(c.g, c.me, t);
     if (e != GE_OK) {
@@ -377,7 +377,7 @@ static void send_room(int rid, const char *line)
 void cmd_chat(int cid, char **f, int nf)
 {
     (void)nf;
-    if (rate_limited(cid, CMD_CHAT)) return;      /* truoc moi kiem tra khac */
+    if (cmd_rate_limited(cid, CMD_CHAT)) return;      /* truoc moi kiem tra khac */
     const char *me = session_user(cid);
     int rid = room_of(me), grid = 0;
     if (rid <= 0) {

@@ -186,9 +186,9 @@ int gamelog_index_add(int id, const char *winner, const GameHistRow rows[], int 
     for (int i = 0; w >= 0 && (size_t)w < sizeof line - len; i++) {
         len += (size_t)w;
         if (i == n) break;
-        w = snprintf(line + len, sizeof line - len, "%s%s:%s:%s:%+d", i ? "," : "",
-                     rows[i].name, rows[i].role,
-                     rows[i].won ? RESULT_WIN : RESULT_LOSE, rows[i].delta);
+        w = snprintf(line + len, sizeof line - len, "%s%s:%s:%s:%s%d", i ? "," : "",
+                     rows[i].name, rows[i].role, rows[i].won ? RESULT_WIN : RESULT_LOSE,
+                     rows[i].delta > 0 ? "+" : "", rows[i].delta);
     }
     if (w < 0 || (size_t)w >= sizeof line - len) return -1;
 
@@ -235,7 +235,9 @@ static int entry_of(char *line, const char *user, char *out, size_t cap)
         if (!split_exact(row, ':', r, 4) || strcasecmp(r[0], user) != 0) continue;
         if (!made_of(r[1], "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", 16)) return 0;
         if (strcmp(r[2], RESULT_WIN) && strcmp(r[2], RESULT_LOSE)) return 0;
-        if ((r[3][0] != '+' && r[3][0] != '-') || !made_of(r[3] + 1, DIGITS, 6)) return 0;
+        if (strcmp(r[3], "+0") == 0) r[3]++;             /* dong cu */
+        if (strcmp(r[3], "0") != 0 &&
+            ((r[3][0] != '+' && r[3][0] != '-') || !made_of(r[3] + 1, DIGITS, 6))) return 0;
         int w = snprintf(out, cap, "%s:%s:%s:%s:%s:%s", f[0], f[1], f[2], r[1], r[2], r[3]);
         return w > 0 && (size_t)w < cap;
     }

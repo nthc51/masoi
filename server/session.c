@@ -152,6 +152,7 @@ int session_login(int cid, const char *user)
         /* hook on_close log DISCONNECT va xoa phien; net.c khong xu ly them
          * dong nao cua 'old' sau khi da danh dau dong */
         net_close(old);
+        g_rate[cid] = g_rate[old];   /* han muc theo tai khoan, khong day lai */
         g_taken[old] = 0;
         g_user[old][0] = '\0';
     }

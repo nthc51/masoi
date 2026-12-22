@@ -279,6 +279,7 @@ def history(bot):
     eq(int(p[2]), len(rows))
     for r in rows:
         eq(len(r), 6)
+        expect(r[5] != "+0", "diem 0 in thanh +0: %r" % r)
         r[5] = int(r[5])
     return rows
 
@@ -324,6 +325,9 @@ def t_history(srv):
     b.close()
     first, second = two_games(srv)
     eq(sorted(first), FIVE)
+    with open(os.path.join(srv.cwd, "logs", "games", "index.txt"), encoding="ascii") as f:
+        index = f.read()
+    expect(":LOSE:0" in index and "+0" not in index, "index.txt: %r" % index)
     check_history(srv, first, second)
     with restarted(srv) as srv2:
         check_history(srv2, first, second)
