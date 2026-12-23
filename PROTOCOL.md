@@ -526,7 +526,7 @@ EVT|PHASE|NIGHT|2|3
 
 ## 5. Hành vi kết nối
 
-- **Hàng đợi ra:** mỗi kết nối có hàng đợi gửi riêng, và server chỉ `send()` khi socket báo `POLLOUT`. Nếu hàng đợi vượt `OUTQ_LIMIT` = **256 KB** (client không đọc dữ liệu), server **ngắt kết nối đó**. Các client khác không bị chậm.
+- **Hàng đợi ra:** mỗi kết nối có hàng đợi gửi riêng, và server chỉ `send()` khi socket báo `POLLOUT`. Có hai ngoại lệ, mỗi trường hợp gửi một lần và không chờ: lần gửi nốt khi đóng kết nối, và dòng `SERVER_FULL` cho kết nối bị từ chối vì server đầy (kết nối này chưa có hàng đợi). Nếu hàng đợi vượt `OUTQ_LIMIT` = **256 KB** (client không đọc dữ liệu), server **ngắt kết nối đó**. Các client khác không bị chậm.
 - **Đọc công bằng:** mỗi vòng `poll`, server đọc tối đa `READ_BUDGET` = 64 KB từ một kết nối.
 - **Đóng kết nối:** khi server chủ động đóng, nó gửi nốt hàng đợi ra một lần, không chờ, rồi đóng (phần socket chưa nhận kịp thì mất). Kết nối bị ngắt vì hàng đợi vượt giới hạn thì không gửi nốt. Client nên in cả dòng cuối nếu dòng đó không có `\n`.
 - Client rớt đột ngột (RST) không làm server dừng: server bỏ qua `SIGPIPE`.

@@ -45,16 +45,29 @@ Client chạy trên máy khác thì thêm địa chỉ IP của máy chạy serv
 ./bin/client 192.168.1.10 5500
 ```
 
-- Xem IP của máy chạy server bằng `hostname -I`.
-- Nếu server chạy trong WSL2 ở chế độ mạng mặc định (NAT), máy khác chưa vào được ngay. Cần mở cổng trên Windows bằng PowerShell quyền quản trị, rồi cho phép cổng 5500 trong tường lửa Windows. Client khi đó dùng IP của máy Windows:
-
-  ```powershell
-  netsh interface portproxy add v4tov4 listenport=5500 listenaddress=0.0.0.0 connectport=5500 connectaddress=<IP của WSL>
-  ```
-
+- Nếu server chạy trên Ubuntu cài thẳng vào máy, xem IP của máy đó bằng `hostname -I`. Nếu server chạy trong WSL2, xem phần "Server trong WSL2" ở cuối mục này.
 - Hãy chạy server từ thư mục gốc: `data/` và `logs/` được tạo ở thư mục đang đứng. Client cũng tạo `downloads/` ở thư mục đang đứng.
 - Dừng server bằng Ctrl+C. Thoát client bằng `/exit`.
 - Server báo `net_listen: Address already in use` nghĩa là cổng đang có chương trình khác dùng. Hãy chọn cổng khác.
+
+**Server trong WSL2, client ở máy khác.** WSL2 mặc định dùng mạng riêng (NAT), nên máy khác không vào thẳng được. Cần cho Windows chuyển tiếp cổng. Nếu server dùng cổng khác thì đổi mọi chỗ ghi 5500 trong phần này.
+
+1. Trong WSL, chạy `hostname -I`. Địa chỉ đầu tiên là IP của WSL, chỉ dùng cho `connectaddress` ở bước 2. Máy khác không dùng được địa chỉ này.
+2. Trên Windows, mở PowerShell bằng quyền quản trị rồi chạy:
+
+   ```powershell
+   netsh interface portproxy add v4tov4 listenport=5500 listenaddress=0.0.0.0 connectport=5500 connectaddress=<IP của WSL>
+   New-NetFirewallRule -DisplayName masoi -Direction Inbound -Protocol TCP -LocalPort 5500 -Action Allow
+   ```
+
+3. Trên Windows, chạy `ipconfig` và lấy địa chỉ IPv4 của card Wi-Fi hoặc Ethernet. Máy khác nối tới địa chỉ này: `./bin/client <IP của Windows> 5500`.
+
+IP của WSL có thể đổi sau khi khởi động lại máy hoặc WSL. Khi đó làm lại bước 1 và lệnh `netsh` ở bước 2. Chơi xong, gỡ cả hai quy tắc, cũng bằng PowerShell quyền quản trị:
+
+```powershell
+netsh interface portproxy delete v4tov4 listenport=5500 listenaddress=0.0.0.0
+Remove-NetFirewallRule -DisplayName masoi
+```
 
 ## 4. Chơi thử trong 5 phút
 
@@ -82,7 +95,9 @@ Một người làm được hết. Mở 6 cửa sổ terminal, tất cả đứ
 
 Dòng `OK|ROOM_CREATE|1|Phong choi thu` cho biết phòng có số 1. Nếu server đã chạy từ trước và số khác 1 thì dùng số đó ở bước 4.
 
-**Bước 4. Cửa sổ `bob`** đăng ký và xin vào phòng 1:
+Tài khoản được giữ lại sau khi tắt server. Từ lần chơi thứ hai, bỏ dòng `/register` ở bước 3 và bước 4, chỉ cần `/login`. Nếu vẫn gõ `/register`, server trả `ERR|REGISTER|USER_EXISTS|Ten dang nhap da ton tai`; cứ gõ tiếp `/login`.
+
+**Bước 4. Đưa từng người vào phòng.** Yêu cầu xin vào chỉ chờ 60 giây, nên hãy làm xong một người rồi mới sang người tiếp theo. Ở cửa sổ `bob`, đăng ký và xin vào phòng 1:
 
 ```text
 /register bob matkhau1
@@ -90,15 +105,17 @@ Dòng `OK|ROOM_CREATE|1|Phong choi thu` cho biết phòng có số 1. Nếu serv
 /join 1
 ```
 
-Làm y như vậy ở cửa sổ `cid`, `dan`, `eve`, thay `bob` bằng tên tương ứng.
-
-**Bước 5. Cửa sổ `ann`** nhận từng người rồi bắt đầu. Mỗi yêu cầu xin vào chỉ chờ 60 giây; quá hạn thì người đó gõ lại `/join 1`:
+Sang ngay cửa sổ `ann` để nhận `bob`:
 
 ```text
 /accept bob
-/accept cid
-/accept dan
-/accept eve
+```
+
+Lặp lại hai việc trên cho `cid`, `dan`, `eve`, mỗi lần thay `bob` bằng tên tương ứng. Nếu quá 60 giây, người đó gõ lại `/join 1`.
+
+**Bước 5. Bắt đầu ván.** Khi đã nhận đủ 4 người, ở cửa sổ `ann` gõ:
+
+```text
 /start
 ```
 
@@ -110,7 +127,7 @@ Làm y như vậy ở cửa sổ `cid`, `dan`, `eve`, thay `bob` bằng tên tư
 |---|---|---|---|
 | `WOLF` | Ma sói | `/bite <tên>` | cắn một người khác mình; đổi được tới khi hết đêm |
 | `SEER` | Tiên tri | `/see <tên>` | biết ngay người đó là Sói (`WOLF`) hay không (`NOT_WOLF`) |
-| `GUARD` | Bảo vệ | `/guard <tên>` | bảo vệ một người, không phải chính mình |
+| `GUARD` | Bảo vệ | `/guard <tên>` | bảo vệ một người, không phải chính mình, không chọn cùng một người hai đêm liền |
 | `VILLAGER` | Dân làng | không gõ gì | chờ trời sáng |
 
 Cả ba vai trên gõ xong thì đêm kết thúc ngay. Nếu còn thiếu một lệnh, đêm kéo dài đủ 60 giây. Để thử, cho Tiên tri soi đúng Ma sói, và cho Bảo vệ chọn đúng người bị cắn thì không ai chết.
@@ -121,11 +138,37 @@ Cả ba vai trên gõ xong thì đêm kết thúc ngay. Nếu còn thiếu một
 |---|---|---|
 | `DAY_ANNOUNCE` | 5 giây | đọc xem đêm qua ai chết (`EVT\|DEATH\|...`) |
 | `DISCUSS` | 120 giây | gõ chữ bình thường, không có `/`, để nói chuyện. Pha này luôn chạy hết giờ |
-| `NOMINATE` | 30 giây | mỗi người còn sống gõ `/vote <tên>` để đưa một người lên giàn, hoặc `/skip` để bỏ qua. Bỏ phiếu rồi thì không đổi được |
+| `NOMINATE` | 30 giây | mỗi người còn sống gõ `/vote <tên>` để đưa một người lên giàn, hoặc `/skip` để bỏ qua. Không tự bầu mình. Bỏ phiếu rồi thì không đổi được |
 | `DEFENSE` | 30 giây | chỉ người trên giàn nói được |
-| `FINAL_VOTE` | 20 giây | những người còn sống khác gõ `/hang` (treo) hoặc `/spare` (tha) |
+| `FINAL_VOTE` | 20 giây | người còn sống, trừ người trên giàn, gõ `/hang` (treo) hoặc `/spare` (tha) |
 
 Muốn phe Dân thắng ngay ngày 1: ở `NOMINATE`, mọi cửa sổ trừ Ma sói gõ `/vote <tên của Ma sói>`, cửa sổ Ma sói gõ `/skip`. Ở `FINAL_VOTE`, mọi cửa sổ trừ Ma sói gõ `/hang`. Nếu hòa phiếu, được tha, hoặc treo nhầm người mà chưa bên nào thắng, trời tối và lặp lại từ bước 7.
+
+**Ván từ 6 người trở lên** có thêm các lượt sau. Mỗi lượt chỉ có khi vai đó đang bật. Ván 5 người bỏ qua phần này.
+
+*Phù thủy (từ 6 người).* Hết pha `NIGHT` là pha `WITCH`, dài 20 giây, mỗi đêm khi Phù thủy còn sống. Chỉ Phù thủy nhận dòng cho biết Sói chọn cắn ai, còn bình cứu không, còn bình độc không (1 là còn, 0 là hết). Dòng dưới là `eve` bị cắn, còn cả hai bình; nếu không ai bị cắn thì chỗ tên là `-`:
+
+```text
+EVT|WITCH_INFO|eve|1|1
+EVT|PHASE|WITCH|1|20
+```
+
+- `/save` cứu người bị cắn, kể cả chính mình. `/poison <tên>` đầu độc một người khác. Mỗi bình dùng một lần cho cả ván, và có thể dùng cả hai trong một đêm.
+- `/pass` kết thúc pha ngay. `/save` hay `/poison` chỉ kết thúc pha khi sau đó không còn bình nào dùng được trong đêm. Ví dụ cứu xong mà còn bình độc thì pha vẫn chờ: gõ `/poison <tên>` hoặc `/pass`. Không gõ gì thì hết 20 giây.
+- Đã hết cả hai bình thì pha này vẫn có; Phù thủy gõ `/pass` để khỏi chờ.
+- Người khác chỉ thấy `EVT|PHASE|WITCH|1|20` và chờ. Lúc này Sói vẫn chat riêng được, người chết chat với nhau được, còn lại thì chat bị từ chối (`WRONG_CHANNEL`).
+
+*Thợ săn (từ 7 người).* Thợ săn chết vì bị cắn, bị đầu độc hoặc bị treo thì được bắn một người. Tự rời ván thì không được. Mọi người thấy:
+
+```text
+EVT|HUNTER_TURN|dan
+EVT|PHASE|HUNTER|1|20
+```
+
+- Người có tên trong dòng đó có 20 giây để gõ `/shoot <tên>`. Bắn xong thì pha kết thúc ngay; người bị bắn chết và lật vai, ví dụ `EVT|DEATH|bob|WOLF|SHOT`. Hết giờ thì không ai bị bắn.
+- Chết ban đêm thì lượt bắn đến sau `DAY_ANNOUNCE`, trước `DISCUSS`. Bị treo thì lượt bắn đến ngay sau khi treo. Trong lúc chờ, người còn sống chat công khai được.
+
+*Sói tiên tri (từ 7 người).* Người có vai `WOLFSEER` vừa cắn cùng Sói bằng `/bite <tên>`, vừa soi một người mỗi đêm bằng `/wsee <tên>`. Kết quả hiện ngay, ví dụ `OK|WOLFSEER|gus|SEER` (là Tiên tri) hoặc `OK|WOLFSEER|ann|NOT_SEER`. Từ 7 người, pha `NIGHT` kết thúc sớm khi mọi Sói đã chọn cùng một người và Tiên tri, Bảo vệ, Sói tiên tri còn sống đều đã hành động.
 
 **Bước 9. Kết thúc.** Mỗi cửa sổ hiện bên thắng, vai và điểm của mọi người, rồi báo đã lưu file log:
 
@@ -222,12 +265,12 @@ Gõ `/help` để xem danh sách ngay trong client. Dòng không bắt đầu b�
 | `/poison <tên>` | Phù thủy: đầu độc một người |
 | `/pass` | Phù thủy: không làm gì thêm |
 | `/shoot <tên>` | Thợ săn vừa chết: bắn một người |
-| `/nominate <tên>`, `/noone` | mọi người, pha `NOMINATE`: đưa một người lên giàn, hoặc không chọn ai |
-| `/hang`, `/spare` | pha `FINAL_VOTE`: treo hoặc tha |
+| `/nominate <tên>`, `/noone` | người còn sống, pha `NOMINATE`: đưa một người lên giàn, hoặc không chọn ai |
+| `/hang`, `/spare` | người còn sống trừ người trên giàn, pha `FINAL_VOTE`: treo hoặc tha |
 | `/vote <tên>` | lệnh gõ tắt: ban đêm là `/bite`, lúc khác là `/nominate` |
 | `/skip` | lệnh gõ tắt: pha Phù thủy là `/pass`, lúc khác là `/noone` |
 | `/status` | pha, thời gian còn lại, vai của mình, ai trên giàn, ai sống, ai chết |
-| `/quit` | rời ván (tính là thua), không thoát client |
+| `/quit` | rời ván (tính là thua) và rời luôn phòng, không thoát client. Muốn chơi tiếp thì đợi ván đó xong rồi `/join` hoặc được mời lại |
 
 **Khác**
 
@@ -270,7 +313,7 @@ Client không tự kết nối lại. Khi bị rớt giữa ván, hoặc lỡ g�
 
 Server gửi lại vai, pha, thời gian còn lại, ai sống ai chết và các kết quả riêng đã có (ví dụ kết quả soi). Gõ `/status` để xem gọn.
 
-- **Rời ván luôn tính là thua**, kể cả khi bạn đã chết từ trước hoặc phe bạn thắng. Rời ván gồm `/quit`, `/leave`, `/logout` giữa ván, và vắng mặt quá 90 giây. Nếu còn sống, bạn chết ngay và bị lật vai.
+- **Rời ván luôn tính là thua**, kể cả khi bạn đã chết từ trước hoặc phe bạn thắng. Rời ván gồm `/quit`, `/leave`, `/logout` giữa ván, và vắng mặt quá 90 giây. Nếu còn sống, bạn chết ngay và bị lật vai. Bạn cũng ra khỏi phòng: khi ván đó xong, phải `/join` hoặc được mời lại.
 - Nếu ván kết thúc khi bạn đang vắng nhưng chưa quá 90 giây, điểm vẫn tính theo phe như bình thường. Bạn không nhận file log và bị đưa ra khỏi phòng.
 - **Phiếu và hành động đã gửi trước khi mất kết nối vẫn được tính.** Trong lúc vắng, bạn vẫn là người còn sống, và pha không kết thúc sớm vì phải chờ bạn.
 - **Sai mật khẩu 5 lần liên tiếp thì tài khoản bị khóa đăng nhập 60 giây**, với cả chủ tài khoản dù gõ đúng. Nếu bạn đang rớt giữa ván, 90 giây giữ chỗ vẫn chạy.
@@ -405,4 +448,5 @@ Các mục được đánh dấu "barem" trong đặc tả. Cột điểm chỉ 
 - Ván kết thúc khi bạn vắng mặt thì không có thông báo khi vào lại. Xem kết quả bằng `/history`.
 - `downloads/game_<id>.log` bị ghi đè nếu trùng số ván, ví dụ khi chơi trên một server khác.
 - `logs/server.log` không tự xoay vòng, sẽ lớn dần.
+- Một client cố ý gửi dồn thật nhiều lệnh `REGISTER` hoặc `CHPASS` có thể làm cả server chậm vài giây, vì mỗi lệnh phải băm mật khẩu mà server chỉ có một luồng.
 - Server chỉ nghe IPv4, tối đa 200 kết nối cùng lúc.
