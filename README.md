@@ -422,8 +422,6 @@ client/
   history.c         trình bày /history
   filerecv.c        nhận file log
 tests/              unit test (C) và test tích hợp (Python)
-docs/plans/         kế hoạch từng bước làm
-reference/          code bài đấu giá cũ, chỉ để tham khảo, không build
 PROTOCOL.md         mô tả giao thức
 ```
 
